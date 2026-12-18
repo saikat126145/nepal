@@ -19,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -29,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.auth.GoogleDriveBackupManager
 import com.example.export.ExportResult
 import com.example.export.ReportExporter
+import com.example.ui.components.AnimatedSplashOverlay
 import com.example.ui.components.ExportReadyDialog
 import com.example.ui.screens.IndividualReportScreen
 import com.example.ui.screens.MainLedgerScreen
@@ -57,6 +59,7 @@ class MainActivity : ComponentActivity() {
 
                 var pendingExportDialog by remember { mutableStateOf<ExportResult?>(null) }
                 var fileToSaveToDevice by remember { mutableStateOf<ExportResult?>(null) }
+                var showSplash by rememberSaveable { mutableStateOf(true) }
 
                 // Google Drive Authorization Consent Launcher
                 val driveConsentLauncher = rememberLauncherForActivityResult(
@@ -170,69 +173,77 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                when {
-                    !state.isSettingsLoaded -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(RoyalNavy)
-                        )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    when {
+                        !state.isSettingsLoaded -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(RoyalNavy)
+                            )
+                        }
+                        state.isAppLocked -> {
+                            PinLockScreen(
+                                errorMessage = state.pinErrorMessage,
+                                onClearError = khataViewModel::clearPinError,
+                                onSubmitPin = khataViewModel::submitUnlockPin,
+                                onBackMinimize = { moveTaskToBack(true) },
+                            )
+                        }
+                        state.showSettings -> {
+                            SettingsScreen(
+                                state = state,
+                                onClose = khataViewModel::closeSettings,
+                                onSignInWithGoogle = { act ->
+                                    khataViewModel.signInWithGoogle(act)
+                                },
+                                onSignOutGoogle = { khataViewModel.signOutGoogle(context) },
+                                onToggleAutoDriveBackup = khataViewModel::setAutoDriveBackup,
+                                onBackupToDriveNow = { act -> khataViewModel.authorizeDriveAndBackup(act) },
+                                onRestoreFromDrive = { act -> khataViewModel.authorizeDriveAndRestore(act) },
+                                onExportJsonBackup = khataViewModel::exportLocalJsonBackup,
+                                onPickJsonRestoreFile = {
+                                    khataViewModel.markLaunchingExternalActivity()
+                                    jsonOpenLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                                onClearAllData = khataViewModel::clearAllData,
+                                onTogglePinLock = khataViewModel::setPinLockEnabled,
+                                onSavePin = khataViewModel::saveNewPin,
+                                onVerifyCurrentPin = khataViewModel::verifyPinForSettings,
+                            )
+                        }
+                        state.individualName != null -> {
+                            IndividualReportScreen(
+                                state = state,
+                                onClose = khataViewModel::closeIndividualReport,
+                                onSetViewTab = khataViewModel::setIndViewTab,
+                                onSetRangeTab = khataViewModel::setIndRangeTab,
+                                onExportIndividual = khataViewModel::exportIndividualReport,
+                                onUpdateEntry = khataViewModel::updateEntry,
+                                onDeleteEntry = khataViewModel::deleteEntry,
+                            )
+                        }
+                        else -> {
+                            MainLedgerScreen(
+                                state = state,
+                                onToggleLanguage = khataViewModel::toggleLanguage,
+                                onOpenSettings = khataViewModel::openSettings,
+                                onAddEntry = khataViewModel::addEntry,
+                                onUpdateEntry = khataViewModel::updateEntry,
+                                onDeleteEntry = khataViewModel::deleteEntry,
+                                onSetFilterMode = khataViewModel::setMainFilterMode,
+                                onSetFilterDate = khataViewModel::setMainFilterDate,
+                                onSetFilterMonth = khataViewModel::setMainFilterMonth,
+                                onSetSearchQuery = khataViewModel::setSearchQuery,
+                                onOpenIndividual = khataViewModel::openIndividualReport,
+                                onExportMain = khataViewModel::exportMainReport,
+                            )
+                        }
                     }
-                    state.isAppLocked -> {
-                        PinLockScreen(
-                            errorMessage = state.pinErrorMessage,
-                            onClearError = khataViewModel::clearPinError,
-                            onSubmitPin = khataViewModel::submitUnlockPin,
-                            onBackMinimize = { moveTaskToBack(true) },
-                        )
-                    }
-                    state.showSettings -> {
-                        SettingsScreen(
-                            state = state,
-                            onClose = khataViewModel::closeSettings,
-                            onSignInWithGoogle = { act ->
-                                khataViewModel.signInWithGoogle(act)
-                            },
-                            onSignOutGoogle = { khataViewModel.signOutGoogle(context) },
-                            onToggleAutoDriveBackup = khataViewModel::setAutoDriveBackup,
-                            onBackupToDriveNow = { act -> khataViewModel.authorizeDriveAndBackup(act) },
-                            onRestoreFromDrive = { act -> khataViewModel.authorizeDriveAndRestore(act) },
-                            onExportJsonBackup = khataViewModel::exportLocalJsonBackup,
-                            onPickJsonRestoreFile = {
-                                khataViewModel.markLaunchingExternalActivity()
-                                jsonOpenLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                            },
-                            onClearAllData = khataViewModel::clearAllData,
-                            onTogglePinLock = khataViewModel::setPinLockEnabled,
-                            onSavePin = khataViewModel::saveNewPin,
-                            onVerifyCurrentPin = khataViewModel::verifyPinForSettings,
-                        )
-                    }
-                    state.individualName != null -> {
-                        IndividualReportScreen(
-                            state = state,
-                            onClose = khataViewModel::closeIndividualReport,
-                            onSetViewTab = khataViewModel::setIndViewTab,
-                            onSetRangeTab = khataViewModel::setIndRangeTab,
-                            onExportIndividual = khataViewModel::exportIndividualReport,
-                            onUpdateEntry = khataViewModel::updateEntry,
-                            onDeleteEntry = khataViewModel::deleteEntry,
-                        )
-                    }
-                    else -> {
-                        MainLedgerScreen(
-                            state = state,
-                            onToggleLanguage = khataViewModel::toggleLanguage,
-                            onOpenSettings = khataViewModel::openSettings,
-                            onAddEntry = khataViewModel::addEntry,
-                            onUpdateEntry = khataViewModel::updateEntry,
-                            onDeleteEntry = khataViewModel::deleteEntry,
-                            onSetFilterMode = khataViewModel::setMainFilterMode,
-                            onSetFilterDate = khataViewModel::setMainFilterDate,
-                            onSetFilterMonth = khataViewModel::setMainFilterMonth,
-                            onSetSearchQuery = khataViewModel::setSearchQuery,
-                            onOpenIndividual = khataViewModel::openIndividualReport,
-                            onExportMain = khataViewModel::exportMainReport,
+
+                    if (showSplash) {
+                        AnimatedSplashOverlay(
+                            onFinished = { showSplash = false }
                         )
                     }
                 }

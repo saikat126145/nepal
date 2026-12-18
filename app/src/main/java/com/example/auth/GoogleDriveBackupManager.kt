@@ -71,6 +71,14 @@ class GoogleDriveBackupManager {
         private const val BACKUP_FILE_NAME = "nepal_babur_khata_backup.json"
         private const val DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files"
         private const val DRIVE_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files"
+        private const val OAUTH_PREFS = "khata_oauth_prefs"
+        private const val KEY_VERIFIER = "pending_code_verifier"
+        private const val KEY_STATE = "pending_oauth_state"
+        private const val KEY_PENDING_CLIENT_ID = "pending_oauth_client_id"
+        private const val KEY_ACCESS_TOKEN = "oauth_access_token"
+        private const val KEY_REFRESH_TOKEN = "oauth_refresh_token"
+        private const val KEY_EXPIRES_AT = "oauth_expires_at_ms"
+        private const val KEY_TOKEN_CLIENT_ID = "oauth_token_client_id"
     }
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
@@ -79,7 +87,7 @@ class GoogleDriveBackupManager {
         .writeTimeout(25, TimeUnit.SECONDS)
         .build()
 
-    // Ephemeral PKCE state kept in memory during active browser OAuth flow
+    // Ephemeral in-memory fallback mirrored to SharedPreferences across process restarts
     @Volatile
     private var pendingCodeVerifier: String? = null
 
@@ -188,6 +196,12 @@ class GoogleDriveBackupManager {
         pendingOAuthState = state
         pendingOAuthClientId = clientId
 
+        context.getSharedPreferences(OAUTH_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_VERIFIER, verifier)
+            .putString(KEY_STATE, state)
+            .putString(KEY_PENDING_CLIENT_ID, clientId)
+            .apply()
+
         val scopeStr = "$SCOPE_OPENID $SCOPE_EMAIL $SCOPE_PROFILE $SCOPE_DRIVE_APPDATA"
         val authUri = Uri.parse(GOOGLE_AUTH_ENDPOINT).buildUpon()
             .appendQueryParameter("client_id", clientId)
@@ -197,6 +211,8 @@ class GoogleDriveBackupManager {
             .appendQueryParameter("code_challenge", challenge)
             .appendQueryParameter("code_challenge_method", "S256")
             .appendQueryParameter("state", state)
+            .appendQueryParameter("access_type", "offline")
+            .appendQueryParameter("include_granted_scopes", "true")
             .appendQueryParameter("prompt", "select_account consent")
             .build()
 
@@ -221,9 +237,9 @@ class GoogleDriveBackupManager {
 
     /**
      * Completes the Chrome Custom Tabs / external browser OAuth redirect by validating state,
-     * exchanging the authorization code with PKCE code_verifier, and fetching user profile.
+     * exchanging the authorization code with PKCE code_verifier, persisting tokens, and fetching user profile.
      */
-    suspend fun completeBrowserOAuthRedirect(uri: Uri): Result<BrowserOAuthResult> =
+    suspend fun completeBrowserOAuthRedirect(context: Context, uri: Uri): Result<BrowserOAuthResult> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val err = uri.getQueryParameter("error")
@@ -232,21 +248,27 @@ class GoogleDriveBackupManager {
                     throw IllegalStateException("Google OAuth error: $desc")
                 }
 
+                val prefs = context.getSharedPreferences(OAUTH_PREFS, Context.MODE_PRIVATE)
                 val returnedState = uri.getQueryParameter("state")
-                val expectedState = pendingOAuthState
+                val expectedState = pendingOAuthState ?: prefs.getString(KEY_STATE, null)
                 if (expectedState == null || returnedState != expectedState) {
                     throw IllegalStateException("OAuth state mismatch. Please try signing in again.")
                 }
 
                 val code = uri.getQueryParameter("code")
                     ?: throw IllegalStateException("Missing authorization code in redirect URI")
-                val verifier = pendingCodeVerifier
+                val verifier = pendingCodeVerifier ?: prefs.getString(KEY_VERIFIER, null)
                     ?: throw IllegalStateException("Missing PKCE verifier")
-                val clientId = pendingOAuthClientId
+                val clientId = pendingOAuthClientId ?: prefs.getString(KEY_PENDING_CLIENT_ID, null)
                     ?: throw IllegalStateException("Missing OAuth Client ID")
 
                 pendingCodeVerifier = null
                 pendingOAuthState = null
+                prefs.edit()
+                    .remove(KEY_VERIFIER)
+                    .remove(KEY_STATE)
+                    .remove(KEY_PENDING_CLIENT_ID)
+                    .apply()
 
                 val formBody = FormBody.Builder()
                     .add("code", code)
@@ -261,6 +283,9 @@ class GoogleDriveBackupManager {
                     .post(formBody)
                     .build()
 
+                var refreshToken: String? = null
+                var expiresInSec = 3500L
+
                 val accessToken = httpClient.newCall(tokenReq).execute().use { response ->
                     val raw = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
@@ -271,9 +296,23 @@ class GoogleDriveBackupManager {
                         throw IllegalStateException("Token exchange failed: $msg")
                     }
                     val json = JSONObject(raw)
+                    refreshToken = json.optString("refresh_token").takeIf { it.isNotBlank() }
+                    expiresInSec = json.optLong("expires_in", 3500L).coerceAtLeast(60L)
                     json.optString("access_token").takeIf { it.isNotBlank() }
                         ?: throw IllegalStateException("Access token missing in token response")
                 }
+
+                val expiresAtMs = System.currentTimeMillis() + (expiresInSec - 60L) * 1000L
+                prefs.edit()
+                    .putString(KEY_ACCESS_TOKEN, accessToken)
+                    .putLong(KEY_EXPIRES_AT, expiresAtMs)
+                    .putString(KEY_TOKEN_CLIENT_ID, clientId)
+                    .apply {
+                        if (!refreshToken.isNullOrBlank()) {
+                            putString(KEY_REFRESH_TOKEN, refreshToken)
+                        }
+                    }
+                    .apply()
 
                 val account = fetchUserInfo(accessToken).getOrElse {
                     GoogleAccountInfo(email = "Google Account", displayName = "Google User")
@@ -283,10 +322,52 @@ class GoogleDriveBackupManager {
             }
         }
 
+    suspend fun getStoredOrRefreshedAccessToken(context: Context): String? =
+        withContext(Dispatchers.IO) {
+            val prefs = context.getSharedPreferences(OAUTH_PREFS, Context.MODE_PRIVATE)
+            val savedToken = prefs.getString(KEY_ACCESS_TOKEN, null)
+            val expiresAt = prefs.getLong(KEY_EXPIRES_AT, 0L)
+            if (!savedToken.isNullOrBlank() && System.currentTimeMillis() < expiresAt) {
+                return@withContext savedToken
+            }
+            val refreshToken = prefs.getString(KEY_REFRESH_TOKEN, null)
+            val clientId = prefs.getString(KEY_TOKEN_CLIENT_ID, null)
+            if (!refreshToken.isNullOrBlank() && !clientId.isNullOrBlank()) {
+                val refreshed = runCatching {
+                    val formBody = FormBody.Builder()
+                        .add("refresh_token", refreshToken)
+                        .add("client_id", clientId)
+                        .add("grant_type", "refresh_token")
+                        .build()
+                    val req = Request.Builder()
+                        .url(GOOGLE_TOKEN_ENDPOINT)
+                        .post(formBody)
+                        .build()
+                    httpClient.newCall(req).execute().use { response ->
+                        if (!response.isSuccessful) return@use null
+                        val json = JSONObject(response.body?.string().orEmpty())
+                        val newToken = json.optString("access_token").takeIf { it.isNotBlank() }
+                            ?: return@use null
+                        val exp = json.optLong("expires_in", 3500L).coerceAtLeast(60L)
+                        prefs.edit()
+                            .putString(KEY_ACCESS_TOKEN, newToken)
+                            .putLong(KEY_EXPIRES_AT, System.currentTimeMillis() + (exp - 60L) * 1000L)
+                            .apply()
+                        newToken
+                    }
+                }.getOrNull()
+                if (!refreshed.isNullOrBlank()) {
+                    return@withContext refreshed
+                }
+            }
+            getSilentDriveAccessToken(context)
+        }
+
     suspend fun signOut(context: Context) {
         pendingCodeVerifier = null
         pendingOAuthState = null
         pendingOAuthClientId = null
+        context.getSharedPreferences(OAUTH_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
         runCatching {
             val credentialManager = CredentialManager.create(context)
             credentialManager.clearCredentialState(ClearCredentialStateRequest())

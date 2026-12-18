@@ -256,7 +256,12 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onAppStarted() {
         suppressNextRelock = false
+        if (isSigningInFlow.value && !isCompletingBrowserOAuth) {
+            isSigningInFlow.value = false
+        }
     }
+
+    private var isCompletingBrowserOAuth = false
 
     fun clearPinError() {
         pinErrorMessageFlow.value = null
@@ -475,104 +480,23 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Unified one-tap Google Sign-In + Drive Backup:
-     * 1. Tries Jetpack Credential Manager with the built-in GOOGLE_CLIENT_ID, then authorizes Drive.
-     * 2. Falls back to Play Services AuthorizationClient (openid + email + profile + drive.appdata).
-     * 3. If native Play Services auth is unavailable/cancelled on device, falls back to Chrome Custom Tabs PKCE.
+     * Primary Google Sign-In + Drive Backup via Chrome Custom Tabs / external system browser
+     * OAuth 2.0 PKCE flow with redirect back into MainActivity, avoiding native/WebView cancellation.
      */
     fun signInWithGoogle(activity: Activity, clientIdOverride: String? = null) {
-        markLaunchingExternalActivity()
-        viewModelScope.launch {
-            val clientId = (clientIdOverride ?: uiState.value.settings.googleClientId)
-                .trim()
-                .ifEmpty { com.example.data.local.DEFAULT_GOOGLE_CLIENT_ID }
-
-            isSigningInFlow.value = true
-            driveStatusNoteFlow.value = null
-
-            val res = driveManager.signInWithGoogle(activity, clientId)
-            res.onSuccess { info ->
-                repository.setSignedInAccount(info.email, info.displayName)
-                driveStatusNoteFlow.value = "${strings().signedInAs} ${info.email}"
-                // Immediately authorize Drive appDataFolder and back up
-                pendingDriveAction = PendingDriveAction.BACKUP
-                val authRes = driveManager.authorizeDriveAppData(
-                    activity = activity,
-                    includeIdentityScopes = false,
-                )
-                isSigningInFlow.value = false
-                authRes.onSuccess { outcome ->
-                    when (outcome) {
-                        is DriveAuthOutcome.Granted -> {
-                            cachedDriveToken = outcome.accessToken
-                            repository.setDriveAuthorized(true)
-                            handlePostDriveAuthorization(outcome.accessToken)
-                        }
-                        is DriveAuthOutcome.NeedsConsent -> {
-                            _events.tryEmit(KhataUiEvent.LaunchDriveConsent(outcome.pendingIntent))
-                        }
-                    }
-                }.onFailure {
-                    // Fallback to Chrome Custom Tabs PKCE if Drive AuthorizationClient fails
-                    driveManager.launchChromeCustomTabsOAuth(activity, clientId)
-                        .onFailure { browserErr ->
-                            val msg = browserErr.localizedMessage ?: "Google Sign-In failed"
-                            driveStatusNoteFlow.value = msg
-                            _events.tryEmit(KhataUiEvent.Toast(msg, isError = true))
-                        }
-                }
-            }.onFailure { err ->
-                if (err is CredentialFallbackException) {
-                    pendingDriveAction = PendingDriveAction.SIGN_IN_AND_AUTHORIZE
-                    val authRes = driveManager.authorizeDriveAppData(
-                        activity = activity,
-                        includeIdentityScopes = true,
-                    )
-                    authRes.onSuccess { outcome ->
-                        isSigningInFlow.value = false
-                        when (outcome) {
-                            is DriveAuthOutcome.Granted -> {
-                                cachedDriveToken = outcome.accessToken
-                                repository.setDriveAuthorized(true)
-                                handlePostDriveAuthorization(outcome.accessToken)
-                            }
-                            is DriveAuthOutcome.NeedsConsent -> {
-                                _events.tryEmit(KhataUiEvent.LaunchDriveConsent(outcome.pendingIntent))
-                            }
-                        }
-                    }.onFailure {
-                        // Seamless fallback to Chrome Custom Tabs PKCE OAuth
-                        driveManager.launchChromeCustomTabsOAuth(activity, clientId)
-                            .onSuccess {
-                                isSigningInFlow.value = false
-                            }
-                            .onFailure { browserErr ->
-                                isSigningInFlow.value = false
-                                val msg = browserErr.localizedMessage ?: "Google Sign-In failed"
-                                driveStatusNoteFlow.value = msg
-                                _events.tryEmit(KhataUiEvent.Toast(msg, isError = true))
-                            }
-                    }
-                } else {
-                    isSigningInFlow.value = false
-                    val msg = err.localizedMessage ?: "Google Sign-In failed"
-                    driveStatusNoteFlow.value = msg
-                    _events.tryEmit(KhataUiEvent.Toast(msg, isError = true))
-                }
-            }
-        }
+        pendingDriveAction = PendingDriveAction.BACKUP
+        signInViaBrowserCustomTabs(activity, clientIdOverride)
     }
 
     /**
      * Chrome Custom Tabs / external browser OAuth 2.0 PKCE sign-in + Drive appdata authorization.
      */
     fun signInViaBrowserCustomTabs(context: Context, clientIdOverride: String? = null) {
+        markLaunchingExternalActivity()
         viewModelScope.launch {
-            val clientId = (clientIdOverride ?: uiState.value.settings.googleClientId).trim()
-            if (clientId.isEmpty()) {
-                _events.tryEmit(KhataUiEvent.Toast(strings().toastClientIdRequired, isError = true))
-                return@launch
-            }
+            val clientId = (clientIdOverride ?: uiState.value.settings.googleClientId)
+                .trim()
+                .ifEmpty { com.example.data.local.DEFAULT_GOOGLE_CLIENT_ID }
             if (clientId != uiState.value.settings.googleClientId) {
                 repository.setGoogleClientId(clientId)
             }
@@ -589,21 +513,37 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun handleBrowserOAuthRedirect(uri: Uri) {
+        isCompletingBrowserOAuth = true
         viewModelScope.launch {
             isSigningInFlow.value = true
-            val res = driveManager.completeBrowserOAuthRedirect(uri)
+            val res = driveManager.completeBrowserOAuthRedirect(getApplication(), uri)
             isSigningInFlow.value = false
+            isCompletingBrowserOAuth = false
             res.onSuccess { result ->
                 cachedDriveToken = result.accessToken
                 repository.setSignedInAccount(result.account.email, result.account.displayName)
                 repository.setDriveAuthorized(true)
                 driveStatusNoteFlow.value = "${strings().signedInAs} ${result.account.email}"
                 _events.tryEmit(KhataUiEvent.Toast("${strings().signedInAs} ${result.account.displayName}"))
-                if (uiState.value.settings.autoDriveBackup) {
-                    performDriveBackupWithToken(result.accessToken, showToast = false)
+                when (pendingDriveAction) {
+                    PendingDriveAction.RESTORE -> {
+                        pendingDriveAction = PendingDriveAction.AUTHORIZE_ONLY
+                        performDriveRestoreWithToken(result.accessToken)
+                    }
+                    PendingDriveAction.BACKUP -> {
+                        pendingDriveAction = PendingDriveAction.AUTHORIZE_ONLY
+                        performDriveBackupWithToken(result.accessToken, showToast = true)
+                    }
+                    else -> {
+                        pendingDriveAction = PendingDriveAction.AUTHORIZE_ONLY
+                        if (uiState.value.settings.autoDriveBackup) {
+                            performDriveBackupWithToken(result.accessToken, showToast = false)
+                        }
+                    }
                 }
             }.onFailure { err ->
-                val msg = err.localizedMessage ?: "Browser OAuth failed"
+                pendingDriveAction = PendingDriveAction.AUTHORIZE_ONLY
+                val msg = err.localizedMessage ?: "Google Sign-In failed"
                 driveStatusNoteFlow.value = msg
                 _events.tryEmit(KhataUiEvent.Toast(msg, isError = true))
             }
@@ -627,28 +567,34 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun authorizeDriveAndBackup(activity: Activity) {
-        val cached = cachedDriveToken
-        if (!cached.isNullOrBlank()) {
-            viewModelScope.launch { performDriveBackupWithToken(cached, showToast = true) }
-            return
+        viewModelScope.launch {
+            val token = cachedDriveToken
+                ?: driveManager.getStoredOrRefreshedAccessToken(getApplication())?.also { cachedDriveToken = it }
+            if (!token.isNullOrBlank()) {
+                performDriveBackupWithToken(token, showToast = true)
+            } else {
+                pendingDriveAction = PendingDriveAction.BACKUP
+                signInViaBrowserCustomTabs(activity)
+            }
         }
-        pendingDriveAction = PendingDriveAction.BACKUP
-        requestDriveAuth(activity)
     }
 
     fun authorizeDriveAndRestore(activity: Activity) {
-        val cached = cachedDriveToken
-        if (!cached.isNullOrBlank()) {
-            viewModelScope.launch { performDriveRestoreWithToken(cached) }
-            return
+        viewModelScope.launch {
+            val token = cachedDriveToken
+                ?: driveManager.getStoredOrRefreshedAccessToken(getApplication())?.also { cachedDriveToken = it }
+            if (!token.isNullOrBlank()) {
+                performDriveRestoreWithToken(token)
+            } else {
+                pendingDriveAction = PendingDriveAction.RESTORE
+                signInViaBrowserCustomTabs(activity)
+            }
         }
-        pendingDriveAction = PendingDriveAction.RESTORE
-        requestDriveAuth(activity)
     }
 
     fun authorizeDriveOnly(activity: Activity) {
         pendingDriveAction = PendingDriveAction.AUTHORIZE_ONLY
-        requestDriveAuth(activity)
+        signInViaBrowserCustomTabs(activity)
     }
 
     private fun requestDriveAuth(activity: Activity) {
@@ -788,7 +734,7 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val token = cachedDriveToken
-            ?: driveManager.getSilentDriveAccessToken(getApplication())?.also { cachedDriveToken = it }
+            ?: driveManager.getStoredOrRefreshedAccessToken(getApplication())?.also { cachedDriveToken = it }
             ?: return
         performDriveBackupWithToken(token, showToast = false)
     }

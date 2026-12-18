@@ -12,9 +12,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -63,8 +63,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.BlueBorder
 import com.example.ui.theme.BluePrimary
@@ -232,9 +234,10 @@ fun SettingsScreen(
                                         enabled = !state.isSigningIn,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(52.dp)
+                                            .defaultMinSize(minHeight = 48.dp)
                                             .testTag("google_sign_in_button"),
                                         shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = RoyalNavy,
                                             contentColor = AmberGold,
@@ -257,8 +260,9 @@ fun SettingsScreen(
                                         }
                                         Text(
                                             text = s.signInWithGoogle,
-                                            style = MaterialTheme.typography.labelLarge,
+                                            style = MaterialTheme.typography.labelLarge.copy(lineHeight = 20.sp),
                                             fontWeight = FontWeight.ExtraBold,
+                                            textAlign = TextAlign.Center,
                                         )
                                     }
                                 }
@@ -364,11 +368,11 @@ fun SettingsScreen(
                                             enabled = !state.isSyncingDrive,
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(48.dp)
+                                                .defaultMinSize(minHeight = 48.dp)
                                                 .testTag("drive_backup_now_button"),
                                             shape = RoundedCornerShape(12.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                         ) {
                                             if (state.isSyncingDrive) {
                                                 CircularProgressIndicator(
@@ -379,7 +383,11 @@ fun SettingsScreen(
                                             } else {
                                                 Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(6.dp))
-                                                Text(s.backupNow, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                                                Text(
+                                                    text = s.backupNow,
+                                                    style = MaterialTheme.typography.labelMedium.copy(lineHeight = 16.sp),
+                                                    textAlign = TextAlign.Center,
+                                                )
                                             }
                                         }
 
@@ -388,14 +396,18 @@ fun SettingsScreen(
                                             enabled = !state.isSyncingDrive,
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(48.dp)
+                                                .defaultMinSize(minHeight = 48.dp)
                                                 .testTag("drive_restore_button"),
                                             shape = RoundedCornerShape(12.dp),
-                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                         ) {
                                             Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text(s.restoreFromDrive, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                                            Text(
+                                                text = s.restoreFromDrive,
+                                                style = MaterialTheme.typography.labelMedium.copy(lineHeight = 16.sp),
+                                                textAlign = TextAlign.Center,
+                                            )
                                         }
                                     }
                                 }
@@ -524,9 +536,10 @@ fun SettingsScreen(
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
+                                    .defaultMinSize(minHeight = 48.dp)
                                     .testTag("change_pin_button"),
                                 shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                                 border = BorderStroke(1.dp, SlateBorder),
                             ) {
                                 Icon(
@@ -540,6 +553,7 @@ fun SettingsScreen(
                                     text = if (settings.hasPinSet) s.changePinButton else s.setPinButton,
                                     color = RoyalNavy,
                                     fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
                                 )
                             }
                         }
@@ -570,36 +584,39 @@ fun SettingsScreen(
                                 onClick = onExportJsonBackup,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
+                                    .defaultMinSize(minHeight = 48.dp)
                                     .testTag("local_json_export_button"),
                                 shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = BluePrimary),
                             ) {
                                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text(s.downloadJsonBackup, fontWeight = FontWeight.Bold)
+                                Text(s.downloadJsonBackup, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                             }
 
                             OutlinedButton(
                                 onClick = onPickJsonRestoreFile,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
+                                    .defaultMinSize(minHeight = 48.dp)
                                     .testTag("local_json_restore_button"),
                                 shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             ) {
                                 Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text(s.restoreJsonBackup, color = SlateTextPrimary, fontWeight = FontWeight.Bold)
+                                Text(s.restoreJsonBackup, color = SlateTextPrimary, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                             }
 
                             Button(
                                 onClick = { showClearConfirm = true },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
+                                    .defaultMinSize(minHeight = 48.dp)
                                     .testTag("clear_all_data_button"),
                                 shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = RoseSurface,
                                     contentColor = RoseDark,
@@ -608,7 +625,7 @@ fun SettingsScreen(
                             ) {
                                 Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text(s.clearAllData, fontWeight = FontWeight.Bold)
+                                Text(s.clearAllData, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                             }
                         }
                     }

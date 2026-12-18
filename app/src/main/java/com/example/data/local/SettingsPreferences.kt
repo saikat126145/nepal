@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -49,10 +50,11 @@ class SettingsPreferences(private val context: Context) {
         val PIN_LOCK_ENABLED = booleanPreferencesKey("pin_lock_enabled")
         val APP_PIN_HASH = stringPreferencesKey("app_pin_hash")
         val APP_PIN_SALT = stringPreferencesKey("app_pin_salt")
+        val PIN_LENGTH = intPreferencesKey("pin_length")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
-        val hasHash = !prefs[Keys.APP_PIN_HASH].isNullOrBlank()
+        val hasSixDigitPin = !prefs[Keys.APP_PIN_HASH].isNullOrBlank() && (prefs[Keys.PIN_LENGTH] == 6)
         AppSettings(
             language = prefs[Keys.LANGUAGE] ?: "bn",
             googleClientId = prefs[Keys.GOOGLE_CLIENT_ID]?.takeIf { it.isNotBlank() } ?: DEFAULT_GOOGLE_CLIENT_ID,
@@ -62,8 +64,8 @@ class SettingsPreferences(private val context: Context) {
             autoDriveBackup = prefs[Keys.AUTO_DRIVE_BACKUP] ?: true,
             lastDriveBackupMillis = prefs[Keys.LAST_DRIVE_BACKUP] ?: 0L,
             hasSeededDemo = prefs[Keys.HAS_SEEDED_DEMO] ?: false,
-            pinLockEnabled = (prefs[Keys.PIN_LOCK_ENABLED] ?: false) && hasHash,
-            hasPinSet = hasHash,
+            pinLockEnabled = (prefs[Keys.PIN_LOCK_ENABLED] ?: false) && hasSixDigitPin,
+            hasPinSet = hasSixDigitPin,
         )
     }
 
@@ -109,7 +111,7 @@ class SettingsPreferences(private val context: Context) {
     }
 
     suspend fun setPin(pin: String, enableLock: Boolean = true) {
-        require(pin.length == 4 && pin.all { it.isDigit() }) { "PIN must be 4 digits" }
+        require(pin.length == 6 && pin.all { it.isDigit() }) { "PIN must be 6 digits" }
         val saltBytes = ByteArray(16)
         SecureRandom().nextBytes(saltBytes)
         val saltHex = saltBytes.joinToString("") { "%02x".format(it) }
@@ -117,6 +119,7 @@ class SettingsPreferences(private val context: Context) {
         context.settingsDataStore.edit {
             it[Keys.APP_PIN_SALT] = saltHex
             it[Keys.APP_PIN_HASH] = hashHex
+            it[Keys.PIN_LENGTH] = 6
             it[Keys.PIN_LOCK_ENABLED] = enableLock
         }
     }
@@ -128,8 +131,9 @@ class SettingsPreferences(private val context: Context) {
     }
 
     suspend fun verifyPin(pin: String): Boolean {
-        if (pin.length != 4 || !pin.all { it.isDigit() }) return false
+        if (pin.length != 6 || !pin.all { it.isDigit() }) return false
         val prefs = context.settingsDataStore.data.first()
+        if (prefs[Keys.PIN_LENGTH] != 6) return false
         val saltHex = prefs[Keys.APP_PIN_SALT] ?: return false
         val storedHash = prefs[Keys.APP_PIN_HASH] ?: return false
         val computedHash = hashPin(saltHex, pin)

@@ -109,7 +109,7 @@ fun PinLockScreen(
     }
 
     LaunchedEffect(enteredPin) {
-        if (enteredPin.length == 4) {
+        if (enteredPin.length == 6) {
             delay(80L)
             onSubmitPin(enteredPin)
         }
@@ -220,7 +220,7 @@ fun PinLockScreen(
                 darkTheme = true,
                 keySize = 72.dp,
                 onDigit = { digit ->
-                    if (enteredPin.length < 4) {
+                    if (enteredPin.length < 6) {
                         onClearError()
                         enteredPin += digit
                     }
@@ -277,7 +277,7 @@ fun PinSetupDialog(
     }
 
     LaunchedEffect(enteredPin, stage) {
-        if (enteredPin.length == 4) {
+        if (enteredPin.length == 6) {
             delay(80L)
             when (stage) {
                 PinSetupStage.VERIFY_CURRENT -> {
@@ -404,7 +404,7 @@ fun PinSetupDialog(
                     darkTheme = false,
                     keySize = 60.dp,
                     onDigit = { digit ->
-                        if (enteredPin.length < 4) {
+                        if (enteredPin.length < 6) {
                             errorMsg = null
                             enteredPin += digit
                         }
@@ -441,10 +441,10 @@ private fun PinDotsRow(
 ) {
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(18.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        for (i in 0 until 4) {
+        for (i in 0 until 6) {
             val isFilled = i < filledCount
             val scale by animateFloatAsState(
                 targetValue = if (isFilled) 1.18f else 1.0f,
@@ -470,7 +470,7 @@ private fun PinDotsRow(
                 color = fillColor,
                 border = BorderStroke(2.dp, borderColor),
                 modifier = Modifier
-                    .size(20.dp)
+                    .size(17.dp)
                     .scale(scale),
             ) {}
         }
