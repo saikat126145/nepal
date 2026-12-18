@@ -1,0 +1,6 @@
+{
+  "name": "Nepal Babur Khata",
+  "description": "Household income and expense T-ledger in Bengali and English with PDF, JPG, and Excel exports plus Google Sign-In and Drive backup.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

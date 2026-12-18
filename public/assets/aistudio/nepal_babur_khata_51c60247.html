@@ -1,0 +1,986 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>নেপাল বাবুর খাতা | Nepal Babur Khata</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;600;700;800&family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <style>
+    body {
+      font-family: 'Noto Sans Bengali', 'Inter', sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #jpg-capture-stage {
+      position: fixed;
+      left: -9999px;
+      top: 0;
+      display: none;
+      z-index: -1;
+    }
+    #print-area { display: none; }
+    @media print {
+      body > *:not(#print-area) { display: none !important; }
+      #print-area { display: block !important; background: #fff; width: 100%; }
+    }
+    #toast-container {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 200;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .toast-item {
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #fff;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.18);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- ==================== HEADER ==================== -->
+  <header class="bg-[#0f2547] text-white sticky top-0 z-40 shadow-md">
+    <div class="max-w-6xl mx-auto px-3 h-14 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-amber-400 text-[#0f2547] flex items-center justify-center font-extrabold text-lg shrink-0 shadow">
+          নে
+        </div>
+        <div class="min-w-0">
+          <h1 id="app-title" class="text-sm sm:text-base font-extrabold text-[#f5c767] leading-tight truncate">নেপাল বাবুর খাতা</h1>
+          <p id="app-subtitle" class="text-[10px] text-slate-300 leading-none truncate">পারিবারিক জমা-খরচের হিসাব</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button type="button" id="lang-toggle" onclick="toggleLanguage()" class="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold cursor-pointer">
+          EN
+        </button>
+        <button type="button" onclick="openSettingsModal()" class="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold cursor-pointer" title="Settings">
+          ⚙️
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== MAIN CONTENT ==================== -->
+  <main class="flex-1 max-w-6xl w-full mx-auto px-2.5 sm:px-4 py-2.5 flex flex-col gap-2.5">
+
+    <!-- COMPACT SINGLE-LINE ENTRY BAR (Name Left -> Amount -> Small Date -> Note Button) -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200 p-2.5">
+      <form id="entry-form" onsubmit="handleSaveEntry(event)" class="flex flex-col gap-2">
+        <div class="grid grid-cols-12 gap-1.5 items-center">
+          <!-- Name (Left, Wide) -->
+          <div class="col-span-5 sm:col-span-4">
+            <input type="text" id="entry-name" list="name-suggestions" placeholder="নাম (যেমন: বাবা)" required
+              class="w-full px-2.5 py-2 text-sm font-semibold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            <datalist id="name-suggestions"></datalist>
+          </div>
+
+          <!-- Amount -->
+          <div class="col-span-3 sm:col-span-3">
+            <input type="number" id="entry-amount" step="any" min="0.01" placeholder="₹ টাকা" required
+              class="w-full px-2 py-2 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <!-- Compact Date -->
+          <div class="col-span-3 sm:col-span-3">
+            <input type="date" id="entry-date" required
+              class="w-full px-1.5 py-2 text-xs font-semibold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <!-- Note Button -->
+          <div class="col-span-1 sm:col-span-2 flex justify-end">
+            <button type="button" onclick="openNoteModal()" id="note-btn"
+              class="relative w-full py-2 px-1 sm:px-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+              title="নোট যোগ করুন">
+              <span>📝</span>
+              <span class="hidden sm:inline" id="note-btn-label">নোট</span>
+              <span id="note-dot" class="hidden absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-500 border border-white"></span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Type Toggle + Save -->
+        <div class="flex items-center gap-2">
+          <button type="button" id="type-income-btn" onclick="setEntryType('income')"
+            class="flex-1 py-2 rounded-xl text-xs sm:text-sm font-extrabold border-2 border-emerald-600 bg-emerald-600 text-white cursor-pointer">
+            + জমা (Income)
+          </button>
+          <button type="button" id="type-expense-btn" onclick="setEntryType('expense')"
+            class="flex-1 py-2 rounded-xl text-xs sm:text-sm font-extrabold border-2 border-rose-200 bg-rose-50 text-rose-700 cursor-pointer">
+            − খরচ (Expense)
+          </button>
+          <button type="submit" id="save-entry-btn"
+            class="px-5 py-2 rounded-xl text-xs sm:text-sm font-extrabold bg-[#0f2547] hover:bg-slate-800 text-[#f5c767] shadow cursor-pointer">
+            সেভ
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- SUMMARY CARDS -->
+    <section class="grid grid-cols-3 gap-2">
+      <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-2.5 py-2">
+        <div id="lbl-total-inc" class="text-[10px] sm:text-xs font-bold text-emerald-700">মোট জমা</div>
+        <div id="main-total-inc" class="text-sm sm:text-lg font-extrabold text-emerald-600">₹0</div>
+      </div>
+      <div class="bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-2">
+        <div id="lbl-total-exp" class="text-[10px] sm:text-xs font-bold text-rose-700">মোট খরচ</div>
+        <div id="main-total-exp" class="text-sm sm:text-lg font-extrabold text-rose-600">₹0</div>
+      </div>
+      <div class="bg-blue-50 border border-blue-200 rounded-xl px-2.5 py-2">
+        <div id="lbl-balance" class="text-[10px] sm:text-xs font-bold text-blue-700">ব্যালেন্স</div>
+        <div id="main-balance" class="text-sm sm:text-lg font-extrabold text-blue-600">₹0</div>
+      </div>
+    </section>
+
+    <!-- FILTER & EXPORT TOOLBAR -->
+    <section class="bg-white rounded-xl border border-slate-200 p-2 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-1.5 flex-wrap">
+        <div class="inline-flex bg-slate-100 rounded-lg p-0.5 text-[11px] font-bold">
+          <button type="button" id="flt-all" onclick="setMainFilter('all')" class="px-2 py-1 rounded-md bg-white text-slate-900 shadow-sm cursor-pointer">সব</button>
+          <button type="button" id="flt-day" onclick="setMainFilter('day')" class="px-2 py-1 rounded-md text-slate-600 cursor-pointer">তারিখ</button>
+          <button type="button" id="flt-month" onclick="setMainFilter('month')" class="px-2 py-1 rounded-md text-slate-600 cursor-pointer">মাস</button>
+        </div>
+        <input type="date" id="filter-date" onchange="renderMainLedger()" class="hidden px-1.5 py-1 text-xs font-semibold border border-slate-300 rounded-lg bg-slate-50" />
+        <input type="month" id="filter-month" onchange="renderMainLedger()" class="hidden px-1.5 py-1 text-xs font-semibold border border-slate-300 rounded-lg bg-slate-50" />
+        <input type="text" id="search-input" oninput="renderMainLedger()" placeholder="খুঁজুন..." class="w-28 sm:w-40 px-2 py-1 text-xs border border-slate-300 rounded-lg bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      </div>
+
+      <div class="flex items-center gap-1">
+        <button type="button" onclick="openExportModal('excel')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer">Excel</button>
+        <button type="button" onclick="openExportModal('pdf')" class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer">PDF</button>
+        <button type="button" onclick="openExportModal('jpg')" class="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer">JPG</button>
+      </div>
+    </section>
+
+    <!-- MAIN T-SHAPE LEDGER -->
+    <section class="flex-1 bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+      <div class="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+        <!-- LEFT: INCOME -->
+        <div>
+          <div class="px-3 py-2 bg-emerald-600 text-white text-xs sm:text-sm font-extrabold flex justify-between items-center">
+            <span id="hdr-income">জমা (Income)</span>
+            <span id="hdr-income-sum">₹0</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs sm:text-sm">
+              <thead id="thead-income">
+                <tr class="bg-emerald-50 text-emerald-900 border-b border-emerald-100 text-[11px]">
+                  <th class="px-2.5 py-1.5">নাম</th>
+                  <th class="px-2.5 py-1.5 text-right">টাকা</th>
+                  <th class="px-1.5 py-1.5 text-center w-14"></th>
+                </tr>
+              </thead>
+              <tbody id="tbody-income" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- RIGHT: EXPENSE -->
+        <div>
+          <div class="px-3 py-2 bg-rose-600 text-white text-xs sm:text-sm font-extrabold flex justify-between items-center">
+            <span id="hdr-expense">খরচ (Expense)</span>
+            <span id="hdr-expense-sum">₹0</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs sm:text-sm">
+              <thead id="thead-expense">
+                <tr class="bg-rose-50 text-rose-900 border-b border-rose-100 text-[11px]">
+                  <th class="px-2.5 py-1.5">নাম</th>
+                  <th class="px-2.5 py-1.5 text-right">টাকা</th>
+                  <th class="px-1.5 py-1.5 text-center w-14"></th>
+                </tr>
+              </thead>
+              <tbody id="tbody-expense" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== NOTE POP-UP MODAL ==================== -->
+  <div id="note-modal" class="hidden fixed inset-0 z-[80] bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-sm p-4">
+      <div class="flex items-center justify-between mb-2">
+        <h3 class="text-sm font-extrabold text-[#0f2547]">📝 নোট লিখুন (ঐচ্ছিক)</h3>
+        <button type="button" onclick="closeNoteModal()" class="text-slate-500 hover:text-slate-800 font-bold text-lg cursor-pointer">✕</button>
+      </div>
+      <textarea id="note-modal-input" rows="3" placeholder="যেমন: বাজার থেকে আলু ও ডিম কেনা..." class="w-full p-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-400"></textarea>
+      <div class="flex justify-end gap-2 mt-3">
+        <button type="button" onclick="clearNoteModal()" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">মুছুন</button>
+        <button type="button" onclick="saveNoteModal()" class="px-4 py-1.5 rounded-lg bg-[#0f2547] text-[#f5c767] text-xs font-bold cursor-pointer">সেভ নোট</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== EXPORT DATE/MONTH MODAL ==================== -->
+  <div id="export-modal" class="hidden fixed inset-0 z-[85] bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-sm p-4">
+      <div class="flex items-center justify-between mb-3">
+        <h3 id="export-modal-title" class="text-sm font-extrabold text-[#0f2547]">রিপোর্ট ডাউনলোড</h3>
+        <button type="button" onclick="closeExportModal()" class="text-slate-500 hover:text-slate-800 font-bold text-lg cursor-pointer">✕</button>
+      </div>
+      <div class="flex gap-2 mb-3">
+        <button type="button" id="exp-mode-day" onclick="setExportMode('day')" class="flex-1 py-2 rounded-xl border-2 border-blue-600 bg-blue-50 text-blue-800 text-xs font-bold cursor-pointer">শুধু একদিনের</button>
+        <button type="button" id="exp-mode-month" onclick="setExportMode('month')" class="flex-1 py-2 rounded-xl border-2 border-slate-200 bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer">পুরো মাসের</button>
+      </div>
+      <div id="exp-day-wrap" class="mb-3">
+        <label class="block text-xs font-bold text-slate-600 mb-1">তারিখ বেছে নিন:</label>
+        <input type="date" id="exp-date-input" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" />
+      </div>
+      <div id="exp-month-wrap" class="hidden mb-3">
+        <label class="block text-xs font-bold text-slate-600 mb-1">মাস বেছে নিন:</label>
+        <input type="month" id="exp-month-input" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" />
+      </div>
+      <button type="button" onclick="confirmMainExport()" class="w-full py-2.5 rounded-xl bg-[#0f2547] text-[#f5c767] text-sm font-extrabold cursor-pointer">
+        ডাউনলোড করুন
+      </button>
+    </div>
+  </div>
+
+  <!-- ==================== FULL-SCREEN INDIVIDUAL REPORT MODAL ==================== -->
+  <div id="individual-modal" class="hidden fixed inset-0 z-[90] bg-slate-100 flex flex-col">
+    <div class="bg-[#0f2547] text-white px-3 h-14 flex items-center justify-between shadow shrink-0">
+      <div class="flex items-center gap-2 min-w-0">
+        <button type="button" onclick="closeIndividualModal()" class="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-sm font-bold cursor-pointer">←</button>
+        <div class="truncate">
+          <h2 id="ind-modal-title" class="text-sm sm:text-base font-extrabold text-[#f5c767] truncate">নাম</h2>
+          <p class="text-[10px] text-slate-300 leading-none truncate">শুধুমাত্র এই নামের ব্যক্তিগত হিসাব</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-1 shrink-0">
+        <button type="button" onclick="exportIndividualExcel()" class="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer">Excel</button>
+        <button type="button" onclick="exportIndividualPDF()" class="px-2 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold cursor-pointer">PDF</button>
+        <button type="button" onclick="exportIndividualJPG()" class="px-2 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-bold cursor-pointer">JPG</button>
+        <button type="button" onclick="closeIndividualModal()" class="px-2 py-1 rounded-lg bg-white/15 ml-1 text-xs font-bold cursor-pointer">✕</button>
+      </div>
+    </div>
+
+    <div class="p-2.5 bg-white border-b border-slate-200 shrink-0">
+      <div class="max-w-5xl mx-auto grid grid-cols-3 gap-2">
+        <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-2.5 py-2">
+          <div class="text-[10px] font-bold text-emerald-700">মোট জমা</div>
+          <div id="ind-sum-inc" class="text-sm sm:text-lg font-extrabold text-emerald-600">₹0</div>
+        </div>
+        <div class="bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-2">
+          <div class="text-[10px] font-bold text-rose-700">মোট খরচ</div>
+          <div id="ind-sum-exp" class="text-sm sm:text-lg font-extrabold text-rose-600">₹0</div>
+        </div>
+        <div class="bg-blue-50 border border-blue-200 rounded-xl px-2.5 py-2">
+          <div class="text-[10px] font-bold text-blue-700">ব্যালেন্স</div>
+          <div id="ind-sum-bal" class="text-sm sm:text-lg font-extrabold text-blue-600">₹0</div>
+        </div>
+      </div>
+
+      <div class="max-w-5xl mx-auto mt-2 flex flex-wrap items-center justify-between gap-2">
+        <div class="inline-flex bg-slate-200/80 rounded-lg p-0.5 text-[11px] font-bold">
+          <button type="button" id="ind-tab-all" onclick="setIndView('all')" class="px-2.5 py-1 rounded-md bg-white text-slate-900 shadow-sm cursor-pointer">সব</button>
+          <button type="button" id="ind-tab-income" onclick="setIndView('income')" class="px-2.5 py-1 rounded-md cursor-pointer">জমা</button>
+          <button type="button" id="ind-tab-expense" onclick="setIndView('expense')" class="px-2.5 py-1 rounded-md cursor-pointer">খরচ</button>
+          <button type="button" id="ind-tab-t" onclick="setIndView('t')" class="px-2.5 py-1 rounded-md cursor-pointer">T-খাতা</button>
+        </div>
+        <div class="inline-flex bg-slate-200/80 rounded-lg p-0.5 text-[11px] font-bold">
+          <button type="button" id="ind-rng-all" onclick="setIndRange('all')" class="px-2.5 py-1 rounded-md bg-white text-slate-900 shadow-sm cursor-pointer">সব দিন</button>
+          <button type="button" id="ind-rng-today" onclick="setIndRange('today')" class="px-2.5 py-1 rounded-md cursor-pointer">আজ</button>
+          <button type="button" id="ind-rng-month" onclick="setIndRange('month')" class="px-2.5 py-1 rounded-md cursor-pointer">এই মাস</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="flex-1 overflow-y-auto p-2.5">
+      <div id="ind-history-container" class="max-w-5xl mx-auto bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden"></div>
+    </div>
+  </div>
+
+  <!-- ==================== SETTINGS / BACKUP MODAL ==================== -->
+  <div id="settings-modal" class="hidden fixed inset-0 z-[95] bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-sm p-4">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-sm font-extrabold text-[#0f2547]">⚙️ সেটিংস ও ব্যাকআপ</h3>
+        <button type="button" onclick="closeSettingsModal()" class="text-slate-500 font-bold text-lg cursor-pointer">✕</button>
+      </div>
+      <div class="space-y-2">
+        <button type="button" onclick="downloadJsonBackup()" class="w-full py-2 rounded-xl bg-blue-600 text-white text-xs font-bold cursor-pointer">JSON ব্যাকআপ ডাউনলোড</button>
+        <label class="block w-full py-2 rounded-xl bg-slate-100 border border-slate-300 text-slate-800 text-xs font-bold text-center cursor-pointer">
+          JSON ব্যাকআপ রিস্টোর করুন
+          <input type="file" accept=".json" onchange="restoreJsonBackup(event)" class="hidden" />
+        </label>
+        <button type="button" onclick="clearAllData()" class="w-full py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold cursor-pointer">সব ডেটা মুছে ফেলুন</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== EDIT MODAL ==================== -->
+  <div id="edit-modal" class="hidden fixed inset-0 z-[100] bg-slate-900/50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-sm p-4">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-sm font-extrabold text-[#0f2547]">✏️ এন্ট্রি এডিট করুন</h3>
+        <button type="button" onclick="closeEditModal()" class="text-slate-500 font-bold text-lg cursor-pointer">✕</button>
+      </div>
+      <div class="space-y-2.5">
+        <input type="text" id="edit-name" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" placeholder="নাম" />
+        <input type="number" id="edit-amount" step="any" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" placeholder="টাকা" />
+        <input type="date" id="edit-date" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" />
+        <select id="edit-type" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl">
+          <option value="income">জমা (Income)</option>
+          <option value="expense">খরচ (Expense)</option>
+        </select>
+        <textarea id="edit-note" rows="2" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" placeholder="নোট (ঐচ্ছিক)"></textarea>
+        <button type="button" onclick="saveEditEntry()" class="w-full py-2.5 rounded-xl bg-[#0f2547] text-[#f5c767] text-sm font-extrabold cursor-pointer">আপডেট করুন</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="print-area"></div>
+  <div id="jpg-capture-stage"></div>
+  <div id="toast-container"></div>
+
+  <!-- ==================== SCRIPT ==================== -->
+  <script>
+    const STORAGE_KEY = 'nepal_babur_khata_v2';
+
+    const state = {
+      lang: 'bn',
+      entryType: 'income',
+      pendingNote: '',
+      mainFilter: 'all',
+      exportFormat: 'excel',
+      exportMode: 'day',
+      indName: null,
+      indView: 'all',
+      indDateRange: 'all',
+      editId: null,
+      entries: []
+    };
+
+    const i18n = {
+      bn: {
+        title: 'নেপাল বাবুর খাতা',
+        subtitle: 'পারিবারিক জমা-খরচের হিসাব',
+        totalInc: 'মোট জমা',
+        totalExp: 'মোট খরচ',
+        balance: 'ব্যালেন্স',
+        incHdr: 'জমা (Income)',
+        expHdr: 'খরচ (Expense)',
+        noEntries: 'কোনো হিসাব পাওয়া যায়নি',
+        save: 'সেভ'
+      },
+      en: {
+        title: 'Nepal Babur Khata',
+        subtitle: 'Household Income & Expense Ledger',
+        totalInc: 'Total Income',
+        totalExp: 'Total Expense',
+        balance: 'Balance',
+        incHdr: 'Income',
+        expHdr: 'Expense',
+        noEntries: 'No entries found',
+        save: 'Save'
+      }
+    };
+
+    function t(key) {
+      return (i18n[state.lang] && i18n[state.lang][key]) || key;
+    }
+
+    function getTodayStr() {
+      const d = new Date();
+      return d.toISOString().split('T')[0];
+    }
+
+    function getCurrentMonthStr() {
+      return getTodayStr().slice(0, 7);
+    }
+
+    function formatMoney(n) {
+      const num = Number(n) || 0;
+      return '₹' + num.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+    }
+
+    function formatDateDisplay(iso) {
+      if (!iso) return '';
+      const parts = iso.split('-');
+      if (parts.length !== 3) return iso;
+      return `${parts[2]}/${parts[1]}/${parts[0]}`;
+    }
+
+    function esc(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function showToast(msg, type = 'success') {
+      const c = document.getElementById('toast-container');
+      const div = document.createElement('div');
+      div.className = 'toast-item ' + (type === 'error' ? 'bg-rose-600' : 'bg-emerald-600');
+      div.textContent = msg;
+      c.appendChild(div);
+      setTimeout(() => div.remove(), 2400);
+    }
+
+    function loadData() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          state.entries = JSON.parse(raw);
+        } else {
+          const today = getTodayStr();
+          state.entries = [
+            { id: 'demo1', name: 'বাবা', type: 'income', amount: 15000, date: today, note: '', createdAt: Date.now() - 3000 },
+            { id: 'demo2', name: 'সবজি', type: 'expense', amount: 250, date: today, note: '', createdAt: Date.now() - 2000 },
+            { id: 'demo3', name: 'বাবা', type: 'expense', amount: 500, date: today, note: '', createdAt: Date.now() - 1000 }
+          ];
+          saveData();
+        }
+      } catch (e) {
+        state.entries = [];
+      }
+    }
+
+    function saveData() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state.entries));
+    }
+
+    function toggleLanguage() {
+      state.lang = state.lang === 'bn' ? 'en' : 'bn';
+      document.getElementById('lang-toggle').textContent = state.lang === 'bn' ? 'EN' : 'বাং';
+      document.getElementById('app-title').textContent = t('title');
+      document.getElementById('app-subtitle').textContent = t('subtitle');
+      document.getElementById('lbl-total-inc').textContent = t('totalInc');
+      document.getElementById('lbl-total-exp').textContent = t('totalExp');
+      document.getElementById('lbl-balance').textContent = t('balance');
+      document.getElementById('hdr-income').textContent = t('incHdr');
+      document.getElementById('hdr-expense').textContent = t('expHdr');
+      document.getElementById('save-entry-btn').textContent = t('save');
+      renderMainLedger();
+    }
+
+    function setEntryType(type) {
+      state.entryType = type;
+      const incBtn = document.getElementById('type-income-btn');
+      const expBtn = document.getElementById('type-expense-btn');
+      if (type === 'income') {
+        incBtn.className = 'flex-1 py-2 rounded-xl text-xs sm:text-sm font-extrabold border-2 border-emerald-600 bg-emerald-600 text-white cursor-pointer';
+        expBtn.className = 'flex-1 py-2 rounded-xl text-xs sm:text-sm font-extrabold border-2 border-rose-200 bg-rose-50 text-rose-700 cursor-pointer';
+      } else {
+        expBtn.className = 'flex-1 py-2 rounded-xl text-xs sm:text-sm font-extrabold border-2 border-rose-600 bg-rose-600 text-white cursor-pointer';
+        incBtn.className = 'flex-1 py-2 rounded-xl text-xs sm:text-sm font-extrabold border-2 border-emerald-200 bg-emerald-50 text-emerald-700 cursor-pointer';
+      }
+    }
+
+    // Note Modal
+    function openNoteModal() {
+      document.getElementById('note-modal-input').value = state.pendingNote || '';
+      document.getElementById('note-modal').classList.remove('hidden');
+    }
+    function closeNoteModal() {
+      document.getElementById('note-modal').classList.add('hidden');
+    }
+    function clearNoteModal() {
+      state.pendingNote = '';
+      document.getElementById('note-modal-input').value = '';
+      document.getElementById('note-dot').classList.add('hidden');
+      closeNoteModal();
+    }
+    function saveNoteModal() {
+      state.pendingNote = document.getElementById('note-modal-input').value.trim();
+      if (state.pendingNote) {
+        document.getElementById('note-dot').classList.remove('hidden');
+      } else {
+        document.getElementById('note-dot').classList.add('hidden');
+      }
+      closeNoteModal();
+    }
+
+    function handleSaveEntry(e) {
+      e.preventDefault();
+      const name = document.getElementById('entry-name').value.trim();
+      const amount = parseFloat(document.getElementById('entry-amount').value);
+      const date = document.getElementById('entry-date').value || getTodayStr();
+      if (!name || isNaN(amount) || amount <= 0) {
+        showToast('সঠিক নাম ও টাকা দিন!', 'error');
+        return;
+      }
+      state.entries.push({
+        id: 'id_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        name,
+        type: state.entryType,
+        amount,
+        date,
+        note: state.pendingNote || '',
+        createdAt: Date.now()
+      });
+      saveData();
+      document.getElementById('entry-name').value = '';
+      document.getElementById('entry-amount').value = '';
+      state.pendingNote = '';
+      document.getElementById('note-dot').classList.add('hidden');
+      refreshAllViews();
+      showToast('হিসাব সেভ হয়েছে!');
+    }
+
+    function updateNameSuggestions() {
+      const names = [...new Set(state.entries.map(e => e.name))];
+      document.getElementById('name-suggestions').innerHTML = names.map(n => `<option value="${esc(n)}"></option>`).join('');
+    }
+
+    function setMainFilter(mode) {
+      state.mainFilter = mode;
+      ['all', 'day', 'month'].forEach(m => {
+        const el = document.getElementById(`flt-${m}`);
+        el.className = m === mode
+          ? 'px-2 py-1 rounded-md bg-white text-slate-900 shadow-sm cursor-pointer'
+          : 'px-2 py-1 rounded-md text-slate-600 cursor-pointer';
+      });
+      document.getElementById('filter-date').classList.toggle('hidden', mode !== 'day');
+      document.getElementById('filter-month').classList.toggle('hidden', mode !== 'month');
+      renderMainLedger();
+    }
+
+    function getFilteredMainEntries() {
+      const q = document.getElementById('search-input').value.trim().toLowerCase();
+      const dVal = document.getElementById('filter-date').value;
+      const mVal = document.getElementById('filter-month').value;
+      return state.entries.filter(e => {
+        if (state.mainFilter === 'day' && dVal && e.date !== dVal) return false;
+        if (state.mainFilter === 'month' && mVal && !e.date.startsWith(mVal)) return false;
+        if (q && !e.name.toLowerCase().includes(q) && !(e.note || '').toLowerCase().includes(q)) return false;
+        return true;
+      }).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
+    }
+
+    function renderMainLedger() {
+      const list = getFilteredMainEntries();
+      const incomes = list.filter(e => e.type === 'income');
+      const expenses = list.filter(e => e.type === 'expense');
+
+      const totalInc = incomes.reduce((s, e) => s + Number(e.amount), 0);
+      const totalExp = expenses.reduce((s, e) => s + Number(e.amount), 0);
+
+      document.getElementById('main-total-inc').textContent = formatMoney(totalInc);
+      document.getElementById('main-total-exp').textContent = formatMoney(totalExp);
+      document.getElementById('main-balance').textContent = formatMoney(totalInc - totalExp);
+      document.getElementById('hdr-income-sum').textContent = formatMoney(totalInc);
+      document.getElementById('hdr-expense-sum').textContent = formatMoney(totalExp);
+
+      const hasNote = arr => arr.some(e => e.note && String(e.note).trim() !== '');
+      const incHasNote = hasNote(incomes);
+      const expHasNote = hasNote(expenses);
+
+      document.getElementById('thead-income').innerHTML = `
+        <tr class="bg-emerald-50 text-emerald-900 border-b border-emerald-100 text-[11px]">
+          <th class="px-2.5 py-1.5">নাম</th>
+          <th class="px-2.5 py-1.5 text-right">টাকা</th>
+          ${incHasNote ? '<th class="px-2.5 py-1.5">নোট</th>' : ''}
+          <th class="px-1.5 py-1.5 text-center w-14"></th>
+        </tr>`;
+      document.getElementById('thead-expense').innerHTML = `
+        <tr class="bg-rose-50 text-rose-900 border-b border-rose-100 text-[11px]">
+          <th class="px-2.5 py-1.5">নাম</th>
+          <th class="px-2.5 py-1.5 text-right">টাকা</th>
+          ${expHasNote ? '<th class="px-2.5 py-1.5">নোট</th>' : ''}
+          <th class="px-1.5 py-1.5 text-center w-14"></th>
+        </tr>`;
+
+      const makeRows = (rows, clr, showNote) => {
+        if (!rows.length) {
+          return `<tr><td colspan="${showNote ? 4 : 3}" class="px-3 py-6 text-center text-xs text-slate-400">${t('noEntries')}</td></tr>`;
+        }
+        return rows.map(e => `
+          <tr class="hover:bg-slate-50">
+            <td class="px-2.5 py-2">
+              <button type="button" onclick="openIndividualModal('${esc(e.name)}')" class="text-left font-extrabold text-[#0f2547] hover:text-blue-600 hover:underline cursor-pointer">${esc(e.name)}</button>
+              <div class="text-[10px] text-slate-400">${formatDateDisplay(e.date)}</div>
+            </td>
+            <td class="px-2.5 py-2 text-right font-extrabold whitespace-nowrap ${clr}">${formatMoney(e.amount)}</td>
+            ${showNote ? `<td class="px-2.5 py-2 text-xs text-slate-500 max-w-[110px] truncate" title="${esc(e.note)}">${esc(e.note || '')}</td>` : ''}
+            <td class="px-1 py-2 text-center whitespace-nowrap">
+              <button type="button" onclick="openEditModal('${e.id}')" class="p-1 text-xs cursor-pointer" title="Edit">✏️</button>
+              <button type="button" onclick="deleteEntry('${e.id}')" class="p-1 text-xs cursor-pointer" title="Delete">🗑️</button>
+            </td>
+          </tr>
+        `).join('');
+      };
+
+      document.getElementById('tbody-income').innerHTML = makeRows(incomes, 'text-emerald-600', incHasNote);
+      document.getElementById('tbody-expense').innerHTML = makeRows(expenses, 'text-rose-600', expHasNote);
+    }
+
+    function refreshAllViews() {
+      updateNameSuggestions();
+      renderMainLedger();
+      if (state.indName && !document.getElementById('individual-modal').classList.contains('hidden')) {
+        renderIndividualModal();
+      }
+    }
+
+    // Edit & Delete
+    function openEditModal(id) {
+      const e = state.entries.find(x => x.id === id);
+      if (!e) return;
+      state.editId = id;
+      document.getElementById('edit-name').value = e.name;
+      document.getElementById('edit-amount').value = e.amount;
+      document.getElementById('edit-date').value = e.date;
+      document.getElementById('edit-type').value = e.type;
+      document.getElementById('edit-note').value = e.note || '';
+      document.getElementById('edit-modal').classList.remove('hidden');
+    }
+    function closeEditModal() {
+      document.getElementById('edit-modal').classList.add('hidden');
+      state.editId = null;
+    }
+    function saveEditEntry() {
+      const idx = state.entries.findIndex(x => x.id === state.editId);
+      if (idx === -1) return;
+      const name = document.getElementById('edit-name').value.trim();
+      const amount = parseFloat(document.getElementById('edit-amount').value);
+      if (!name || isNaN(amount) || amount <= 0) return;
+      state.entries[idx] = {
+        ...state.entries[idx],
+        name,
+        amount,
+        date: document.getElementById('edit-date').value,
+        type: document.getElementById('edit-type').value,
+        note: document.getElementById('edit-note').value.trim()
+      };
+      saveData();
+      closeEditModal();
+      refreshAllViews();
+      showToast('আপডেট হয়েছে!');
+    }
+    function deleteEntry(id) {
+      state.entries = state.entries.filter(x => x.id !== id);
+      saveData();
+      refreshAllViews();
+      showToast('মুছে ফেলা হয়েছে!');
+    }
+
+    // ==================== INDIVIDUAL FULL-SCREEN MODAL ====================
+    function openIndividualModal(name) {
+      state.indName = name;
+      state.indView = 'all';
+      state.indDateRange = 'all';
+      document.getElementById('individual-modal').classList.remove('hidden');
+      setIndView('all');
+      setIndRange('all');
+    }
+    function closeIndividualModal() {
+      document.getElementById('individual-modal').classList.add('hidden');
+      state.indName = null;
+    }
+    function setIndView(v) {
+      state.indView = v;
+      ['all', 'income', 'expense', 't'].forEach(k => {
+        document.getElementById(`ind-tab-${k}`).className = k === v
+          ? 'px-2.5 py-1 rounded-md bg-white text-slate-900 shadow-sm cursor-pointer'
+          : 'px-2.5 py-1 rounded-md cursor-pointer';
+      });
+      renderIndividualModal();
+    }
+    function setIndRange(r) {
+      state.indDateRange = r;
+      ['all', 'today', 'month'].forEach(k => {
+        document.getElementById(`ind-rng-${k}`).className = k === r
+          ? 'px-2.5 py-1 rounded-md bg-white text-slate-900 shadow-sm cursor-pointer'
+          : 'px-2.5 py-1 rounded-md cursor-pointer';
+      });
+      renderIndividualModal();
+    }
+    function getFilteredIndEntries() {
+      const today = getTodayStr();
+      const month = getCurrentMonthStr();
+      return state.entries.filter(e => {
+        if (e.name !== state.indName) return false;
+        if (state.indDateRange === 'today') return e.date === today;
+        if (state.indDateRange === 'month') return e.date.startsWith(month);
+        return true;
+      }).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
+    }
+    function renderIndividualModal() {
+      if (!state.indName) return;
+      document.getElementById('ind-modal-title').textContent = state.indName;
+      const entries = getFilteredIndEntries();
+      const inc = entries.filter(e => e.type === 'income').reduce((s, e) => s + Number(e.amount), 0);
+      const exp = entries.filter(e => e.type === 'expense').reduce((s, e) => s + Number(e.amount), 0);
+      document.getElementById('ind-sum-inc').textContent = formatMoney(inc);
+      document.getElementById('ind-sum-exp').textContent = formatMoney(exp);
+      document.getElementById('ind-sum-bal').textContent = formatMoney(inc - exp);
+
+      const container = document.getElementById('ind-history-container');
+      if (state.indView === 't') {
+        const incs = entries.filter(e => e.type === 'income');
+        const exps = entries.filter(e => e.type === 'expense');
+        const incHasNote = incs.some(e => e.note && String(e.note).trim() !== '');
+        const expHasNote = exps.some(e => e.note && String(e.note).trim() !== '');
+        const rowsHtml = (arr, clr, showNote) => arr.length
+          ? arr.map(e => `<tr class="border-b border-slate-100"><td class="px-2.5 py-2 text-xs">${formatDateDisplay(e.date)}</td><td class="px-2.5 py-2 text-right font-extrabold ${clr}">${formatMoney(e.amount)}</td>${showNote ? `<td class="px-2.5 py-2 text-xs text-slate-500">${esc(e.note || '')}</td>` : ''}</tr>`).join('')
+          : `<tr><td colspan="${showNote ? 3 : 2}" class="p-4 text-center text-xs text-slate-400">${t('noEntries')}</td></tr>`;
+        container.innerHTML = `
+          <div class="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200">
+            <div>
+              <div class="px-3 py-1.5 bg-emerald-600 text-white text-xs font-bold flex justify-between"><span>জমা</span><span>${formatMoney(inc)}</span></div>
+              <table class="w-full text-left border-collapse"><tbody>${rowsHtml(incs, 'text-emerald-600', incHasNote)}</tbody></table>
+            </div>
+            <div>
+              <div class="px-3 py-1.5 bg-rose-600 text-white text-xs font-bold flex justify-between"><span>খরচ</span><span>${formatMoney(exp)}</span></div>
+              <table class="w-full text-left border-collapse"><tbody>${rowsHtml(exps, 'text-rose-600', expHasNote)}</tbody></table>
+            </div>
+          </div>`;
+        return;
+      }
+
+      const list = entries.filter(e => {
+        if (state.indView === 'income') return e.type === 'income';
+        if (state.indView === 'expense') return e.type === 'expense';
+        return true;
+      });
+      if (!list.length) {
+        container.innerHTML = `<div class="p-6 text-center text-xs text-slate-400">${t('noEntries')}</div>`;
+        return;
+      }
+      const listHasNote = list.some(e => e.note && String(e.note).trim() !== '');
+      container.innerHTML = `
+        <table class="w-full text-left border-collapse text-xs sm:text-sm">
+          <thead>
+            <tr class="bg-slate-50 border-b text-[11px] font-bold text-slate-600">
+              <th class="px-3 py-2">তারিখ</th>
+              <th class="px-3 py-2">ধরন</th>
+              <th class="px-3 py-2 text-right">টাকা</th>
+              ${listHasNote ? '<th class="px-3 py-2">নোট</th>' : ''}
+              <th class="px-2 py-2 text-center w-14"></th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            ${list.map(e => `
+              <tr>
+                <td class="px-3 py-2 font-semibold whitespace-nowrap">${formatDateDisplay(e.date)}</td>
+                <td class="px-3 py-2"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${e.type==='income'?'bg-emerald-100 text-emerald-700':'bg-rose-100 text-rose-700'}">${e.type==='income'?'জমা':'খরচ'}</span></td>
+                <td class="px-3 py-2 text-right font-extrabold ${e.type==='income'?'text-emerald-600':'text-rose-600'}">${formatMoney(e.amount)}</td>
+                ${listHasNote ? `<td class="px-3 py-2 text-slate-500">${esc(e.note || '')}</td>` : ''}
+                <td class="px-1 py-2 text-center whitespace-nowrap">
+                  <button type="button" onclick="openEditModal('${e.id}')" class="p-1 text-xs cursor-pointer">✏️</button>
+                  <button type="button" onclick="deleteEntry('${e.id}')" class="p-1 text-xs cursor-pointer">🗑️</button>
+                </td>
+              </tr>`).join('')}
+          </tbody>
+        </table>`;
+    }
+
+    // ==================== EXPORT HELPERS ====================
+    function exportExcel(entries, filename) {
+      if (typeof XLSX === 'undefined') return showToast('Excel লোড হয়নি!', 'error');
+      const hasAnyNote = entries.some(e => e.note && String(e.note).trim() !== '');
+      const rows = entries.map(e => {
+        const obj = {
+          'নাম': e.name,
+          'তারিখ': formatDateDisplay(e.date),
+          'ধরন': e.type === 'income' ? 'জমা' : 'খরচ',
+          'টাকা (₹)': Number(e.amount)
+        };
+        if (hasAnyNote) obj['নোট'] = e.note || '';
+        return obj;
+      });
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Khata');
+      XLSX.writeFile(wb, filename);
+      showToast('Excel ডাউনলোড হয়েছে!');
+    }
+
+    function exportPDF(entries, title) {
+      const hasAnyNote = entries.some(e => e.note && String(e.note).trim() !== '');
+      const inc = entries.filter(e => e.type === 'income').reduce((s, e) => s + Number(e.amount), 0);
+      const exp = entries.filter(e => e.type === 'expense').reduce((s, e) => s + Number(e.amount), 0);
+      document.getElementById('print-area').innerHTML = `
+        <div style="font-family:'Noto Sans Bengali',sans-serif; padding:20px;">
+          <h2 style="margin:0 0 6px 0; color:#0f2547;">${esc(title)}</h2>
+          <p style="margin:0 0 12px 0; font-size:12px;">মোট জমা: ${formatMoney(inc)} | মোট খরচ: ${formatMoney(exp)} | ব্যালেন্স: ${formatMoney(inc - exp)}</p>
+          <table style="width:100%; border-collapse:collapse; font-size:12px;">
+            <thead><tr style="background:#f1f5f9;">
+              <th style="border:1px solid #cbd5e1; padding:6px; text-align:left;">নাম</th>
+              <th style="border:1px solid #cbd5e1; padding:6px; text-align:left;">তারিখ</th>
+              <th style="border:1px solid #cbd5e1; padding:6px; text-align:left;">ধরন</th>
+              <th style="border:1px solid #cbd5e1; padding:6px; text-align:right;">টাকা</th>
+              ${hasAnyNote ? '<th style="border:1px solid #cbd5e1; padding:6px; text-align:left;">নোট</th>' : ''}
+            </tr></thead>
+            <tbody>${entries.map(e => `<tr>
+              <td style="border:1px solid #cbd5e1; padding:6px;">${esc(e.name)}</td>
+              <td style="border:1px solid #cbd5e1; padding:6px;">${formatDateDisplay(e.date)}</td>
+              <td style="border:1px solid #cbd5e1; padding:6px;">${e.type==='income'?'জমা':'খরচ'}</td>
+              <td style="border:1px solid #cbd5e1; padding:6px; text-align:right; font-weight:bold;">${formatMoney(e.amount)}</td>
+              ${hasAnyNote ? `<td style="border:1px solid #cbd5e1; padding:6px;">${esc(e.note || '')}</td>` : ''}
+            </tr>`).join('')}</tbody>
+          </table>
+        </div>`;
+      window.print();
+    }
+
+    function exportJPG(entries, title, filename) {
+      if (typeof html2canvas === 'undefined') return showToast('JPG লোড হয়নি!', 'error');
+      const hasAnyNote = entries.some(e => e.note && String(e.note).trim() !== '');
+      const inc = entries.filter(e => e.type === 'income').reduce((s, e) => s + Number(e.amount), 0);
+      const exp = entries.filter(e => e.type === 'expense').reduce((s, e) => s + Number(e.amount), 0);
+      const stage = document.getElementById('jpg-capture-stage');
+      stage.innerHTML = `
+        <div style="width:760px; background:#fff; padding:24px; font-family:'Noto Sans Bengali',sans-serif;">
+          <h2 style="margin:0 0 6px 0; font-size:20px; color:#0f2547;">${esc(title)}</h2>
+          <p style="margin:0 0 12px 0; font-size:13px;">মোট জমা: <strong style="color:#059669;">${formatMoney(inc)}</strong> | মোট খরচ: <strong style="color:#e11d48;">${formatMoney(exp)}</strong> | ব্যালেন্স: <strong style="color:#2563eb;">${formatMoney(inc - exp)}</strong></p>
+          <table style="width:100%; border-collapse:collapse; font-size:12px;">
+            <thead><tr style="background:#0f2547; color:#fff;">
+              <th style="padding:7px; border:1px solid #cbd5e1; text-align:left;">নাম</th>
+              <th style="padding:7px; border:1px solid #cbd5e1; text-align:left;">তারিখ</th>
+              <th style="padding:7px; border:1px solid #cbd5e1; text-align:left;">ধরন</th>
+              <th style="padding:7px; border:1px solid #cbd5e1; text-align:right;">টাকা</th>
+              ${hasAnyNote ? '<th style="padding:7px; border:1px solid #cbd5e1; text-align:left;">নোট</th>' : ''}
+            </tr></thead>
+            <tbody>${entries.map(e => `<tr>
+              <td style="padding:6px 7px; border:1px solid #e2e8f0;">${esc(e.name)}</td>
+              <td style="padding:6px 7px; border:1px solid #e2e8f0;">${formatDateDisplay(e.date)}</td>
+              <td style="padding:6px 7px; border:1px solid #e2e8f0;">${e.type==='income'?'জমা':'খরচ'}</td>
+              <td style="padding:6px 7px; border:1px solid #e2e8f0; text-align:right; font-weight:bold; color:${e.type==='income'?'#059669':'#e11d48'};">${formatMoney(e.amount)}</td>
+              ${hasAnyNote ? `<td style="padding:6px 7px; border:1px solid #e2e8f0;">${esc(e.note || '')}</td>` : ''}
+            </tr>`).join('')}</tbody>
+          </table>
+        </div>`;
+      stage.style.display = 'block';
+      html2canvas(stage.firstElementChild, { scale: 2, backgroundColor: '#ffffff' }).then(canvas => {
+        const a = document.createElement('a');
+        a.download = filename;
+        a.href = canvas.toDataURL('image/jpeg', 0.95);
+        a.click();
+        stage.style.display = 'none';
+        showToast('JPG ডাউনলোড হয়েছে!');
+      }).catch(() => {
+        stage.style.display = 'none';
+        showToast('JPG তৈরি হয়নি!', 'error');
+      });
+    }
+
+    // Main Export Modal
+    function openExportModal(fmt) {
+      state.exportFormat = fmt;
+      document.getElementById('export-modal-title').textContent = `${fmt.toUpperCase()} রিপোর্ট ডাউনলোড`;
+      document.getElementById('exp-date-input').value = getTodayStr();
+      document.getElementById('exp-month-input').value = getCurrentMonthStr();
+      setExportMode('day');
+      document.getElementById('export-modal').classList.remove('hidden');
+    }
+    function closeExportModal() {
+      document.getElementById('export-modal').classList.add('hidden');
+    }
+    function setExportMode(mode) {
+      state.exportMode = mode;
+      const dBtn = document.getElementById('exp-mode-day');
+      const mBtn = document.getElementById('exp-mode-month');
+      if (mode === 'day') {
+        dBtn.className = 'flex-1 py-2 rounded-xl border-2 border-blue-600 bg-blue-50 text-blue-800 text-xs font-bold cursor-pointer';
+        mBtn.className = 'flex-1 py-2 rounded-xl border-2 border-slate-200 bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer';
+        document.getElementById('exp-day-wrap').classList.remove('hidden');
+        document.getElementById('exp-month-wrap').classList.add('hidden');
+      } else {
+        mBtn.className = 'flex-1 py-2 rounded-xl border-2 border-blue-600 bg-blue-50 text-blue-800 text-xs font-bold cursor-pointer';
+        dBtn.className = 'flex-1 py-2 rounded-xl border-2 border-slate-200 bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer';
+        document.getElementById('exp-month-wrap').classList.remove('hidden');
+        document.getElementById('exp-day-wrap').classList.add('hidden');
+      }
+    }
+    function confirmMainExport() {
+      const target = state.exportMode === 'day'
+        ? document.getElementById('exp-date-input').value
+        : document.getElementById('exp-month-input').value;
+      const entries = state.entries.filter(e =>
+        state.exportMode === 'day' ? e.date === target : e.date.startsWith(target)
+      );
+      if (!entries.length) return showToast('এই সময়ে কোনো হিসাব নেই!', 'error');
+      const label = state.exportMode === 'day' ? `নেপাল বাবুর খাতা (${formatDateDisplay(target)})` : `নেপাল বাবুর খাতা (${target})`;
+      closeExportModal();
+      if (state.exportFormat === 'excel') exportExcel(entries, `NepalBaburKhata_${target}.xlsx`);
+      else if (state.exportFormat === 'pdf') exportPDF(entries, label);
+      else exportJPG(entries, label, `NepalBaburKhata_${target}.jpg`);
+    }
+
+    // Individual Exports
+    function exportIndividualExcel() {
+      const list = getFilteredIndEntries();
+      if (!list.length) return showToast('কোনো হিসাব নেই!', 'error');
+      exportExcel(list, `${state.indName}_Report.xlsx`);
+    }
+    function exportIndividualPDF() {
+      const list = getFilteredIndEntries();
+      if (!list.length) return showToast('কোনো হিসাব নেই!', 'error');
+      exportPDF(list, `${state.indName} — ব্যক্তিগত হিসাব`);
+    }
+    function exportIndividualJPG() {
+      const list = getFilteredIndEntries();
+      if (!list.length) return showToast('কোনো হিসাব নেই!', 'error');
+      exportJPG(list, `${state.indName} — ব্যক্তিগত হিসাব`, `${state.indName}_Report.jpg`);
+    }
+
+    // Settings & Backup
+    function openSettingsModal() { document.getElementById('settings-modal').classList.remove('hidden'); }
+    function closeSettingsModal() { document.getElementById('settings-modal').classList.add('hidden'); }
+    function downloadJsonBackup() {
+      const blob = new Blob([JSON.stringify(state.entries, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `nepal_babur_khata_backup_${getTodayStr()}.json`;
+      a.click();
+      showToast('ব্যাকআপ ডাউনলোড হয়েছে!');
+    }
+    function restoreJsonBackup(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        try {
+          const data = JSON.parse(e.target.result);
+          if (Array.isArray(data)) {
+            state.entries = data;
+            saveData();
+            refreshAllViews();
+            closeSettingsModal();
+            showToast('ব্যাকআপ রিস্টোর হয়েছে!');
+          }
+        } catch (err) {
+          showToast('ভুল ব্যাকআপ ফাইল!', 'error');
+        }
+      };
+      reader.readAsText(file);
+    }
+    function clearAllData() {
+      state.entries = [];
+      saveData();
+      refreshAllViews();
+      closeSettingsModal();
+      showToast('সব ডেটা মুছে ফেলা হয়েছে!');
+    }
+
+    // Init
+    window.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('entry-date').value = getTodayStr();
+      document.getElementById('filter-date').value = getTodayStr();
+      document.getElementById('filter-month').value = getCurrentMonthStr();
+      loadData();
+      refreshAllViews();
+    });
+  </script>
+</body>
+</html>

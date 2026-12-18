@@ -1,0 +1,105 @@
+package com.example.data.repository
+
+import com.example.data.local.AppSettings
+import com.example.data.local.LedgerDao
+import com.example.data.local.SettingsPreferences
+import com.example.data.model.LedgerEntry
+import com.example.data.model.LedgerJsonCodec
+import com.example.util.DateUtil
+import kotlinx.coroutines.flow.Flow
+
+class LedgerRepository(
+    private val ledgerDao: LedgerDao,
+    private val settingsPreferences: SettingsPreferences,
+) {
+    val entriesFlow: Flow<List<LedgerEntry>> = ledgerDao.observeAllEntries()
+    val settingsFlow: Flow<AppSettings> = settingsPreferences.settingsFlow
+
+    suspend fun seedInitialDataIfNeeded() {
+        val snapshot = settingsPreferences.getSnapshot()
+        if (!snapshot.hasSeededDemo && ledgerDao.getCount() == 0) {
+            val today = DateUtil.todayIso()
+            val now = System.currentTimeMillis()
+            val demo = listOf(
+                LedgerEntry(
+                    id = "demo1",
+                    name = "বাবা",
+                    type = "income",
+                    amount = 15000.0,
+                    date = today,
+                    note = "",
+                    createdAt = now - 3000L,
+                ),
+                LedgerEntry(
+                    id = "demo2",
+                    name = "সবজি",
+                    type = "expense",
+                    amount = 250.0,
+                    date = today,
+                    note = "",
+                    createdAt = now - 2000L,
+                ),
+                LedgerEntry(
+                    id = "demo3",
+                    name = "বাবা",
+                    type = "expense",
+                    amount = 500.0,
+                    date = today,
+                    note = "",
+                    createdAt = now - 1000L,
+                ),
+            )
+            ledgerDao.insertAll(demo)
+            settingsPreferences.markDemoSeeded()
+        } else if (!snapshot.hasSeededDemo) {
+            settingsPreferences.markDemoSeeded()
+        }
+    }
+
+    suspend fun addEntry(entry: LedgerEntry) {
+        ledgerDao.insert(entry)
+    }
+
+    suspend fun updateEntry(entry: LedgerEntry) {
+        ledgerDao.update(entry)
+    }
+
+    suspend fun deleteEntry(id: String) {
+        ledgerDao.deleteById(id)
+    }
+
+    suspend fun clearAllEntries() {
+        ledgerDao.deleteAll()
+    }
+
+    suspend fun replaceAllFromJson(json: String): Int {
+        val parsed = LedgerJsonCodec.fromJson(json)
+        ledgerDao.replaceAll(parsed)
+        return parsed.size
+    }
+
+    suspend fun exportAllToJson(): String {
+        val all = ledgerDao.getAllEntriesOnce()
+        return LedgerJsonCodec.toJson(all)
+    }
+
+    suspend fun getSettingsSnapshot(): AppSettings = settingsPreferences.getSnapshot()
+
+    suspend fun setLanguage(lang: String) = settingsPreferences.setLanguage(lang)
+
+    suspend fun setGoogleClientId(clientId: String) = settingsPreferences.setGoogleClientId(clientId)
+
+    suspend fun setSignedInAccount(email: String, name: String) =
+        settingsPreferences.setSignedInAccount(email, name)
+
+    suspend fun clearSignedInAccount() = settingsPreferences.clearSignedInAccount()
+
+    suspend fun setDriveAuthorized(authorized: Boolean) =
+        settingsPreferences.setDriveAuthorized(authorized)
+
+    suspend fun setAutoDriveBackup(enabled: Boolean) =
+        settingsPreferences.setAutoDriveBackup(enabled)
+
+    suspend fun setLastDriveBackupMillis(millis: Long) =
+        settingsPreferences.setLastDriveBackupMillis(millis)
+}
