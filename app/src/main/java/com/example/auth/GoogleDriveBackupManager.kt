@@ -3,9 +3,13 @@ package com.example.auth
 import android.app.Activity
 import android.app.PendingIntent
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.util.Base64
+import androidx.browser.customtabs.CustomTabColorSchemeParams
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -21,12 +25,14 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -42,10 +48,26 @@ sealed interface DriveAuthOutcome {
     data class NeedsConsent(val pendingIntent: PendingIntent) : DriveAuthOutcome
 }
 
+data class BrowserOAuthResult(
+    val account: GoogleAccountInfo,
+    val accessToken: String,
+)
+
+class CredentialFallbackException(message: String, cause: Throwable? = null) :
+    IllegalStateException(message, cause)
+
 class GoogleDriveBackupManager {
 
     companion object {
         const val SCOPE_DRIVE_APPDATA = "https://www.googleapis.com/auth/drive.appdata"
+        const val SCOPE_OPENID = "openid"
+        const val SCOPE_EMAIL = "email"
+        const val SCOPE_PROFILE = "profile"
+        const val REDIRECT_URI = "com.aistudio.nepalbaburkhata.krmxvp:/oauth2redirect"
+
+        private const val GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
+        private const val GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
+        private const val GOOGLE_USERINFO_ENDPOINT = "https://www.googleapis.com/oauth2/v3/userinfo"
         private const val BACKUP_FILE_NAME = "nepal_babur_khata_backup.json"
         private const val DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files"
         private const val DRIVE_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files"
@@ -57,7 +79,17 @@ class GoogleDriveBackupManager {
         .writeTimeout(25, TimeUnit.SECONDS)
         .build()
 
-    private fun generateNonce(byteLength: Int = 32): String {
+    // Ephemeral PKCE state kept in memory during active browser OAuth flow
+    @Volatile
+    private var pendingCodeVerifier: String? = null
+
+    @Volatile
+    private var pendingOAuthState: String? = null
+
+    @Volatile
+    private var pendingOAuthClientId: String? = null
+
+    private fun generateRandomUrlSafe(byteLength: Int = 32): String {
         val randomBytes = ByteArray(byteLength)
         SecureRandom().nextBytes(randomBytes)
         return Base64.encodeToString(
@@ -66,18 +98,29 @@ class GoogleDriveBackupManager {
         )
     }
 
+    private fun sha256CodeChallenge(verifier: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(verifier.toByteArray(Charsets.US_ASCII))
+        return Base64.encodeToString(
+            digest,
+            Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING
+        )
+    }
+
+    /**
+     * Native Google Sign-In via Jetpack Credential Manager.
+     * Passes the foreground Activity context directly so system bottom-sheet UI attaches reliably.
+     */
     suspend fun signInWithGoogle(
-        activityContext: Context,
+        activity: Activity,
         rawClientId: String,
     ): Result<GoogleAccountInfo> = runCatching {
         val clientId = rawClientId.trim()
         require(clientId.isNotEmpty()) { "GOOGLE_CLIENT_ID is empty" }
 
-        val credentialManager = CredentialManager.create(activityContext)
-        val mutableContext = ContextWrapper(activityContext)
-
+        val credentialManager = CredentialManager.create(activity)
         val signInOption = GetSignInWithGoogleOption.Builder(clientId)
-            .setNonce(generateNonce())
+            .setNonce(generateRandomUrlSafe())
             .build()
 
         val request = GetCredentialRequest.Builder()
@@ -86,25 +129,34 @@ class GoogleDriveBackupManager {
 
         val response = try {
             credentialManager.getCredential(
-                context = mutableContext,
+                context = activity,
                 request = request,
             )
         } catch (e: NoCredentialException) {
-            // Fallback to GetGoogleIdOption with filterByAuthorizedAccounts = false
             val googleIdOption = GetGoogleIdOption.Builder()
                 .setFilterByAuthorizedAccounts(false)
                 .setServerClientId(clientId)
-                .setNonce(generateNonce())
+                .setNonce(generateRandomUrlSafe())
                 .build()
             val fallbackReq = GetCredentialRequest.Builder()
                 .addCredentialOption(googleIdOption)
                 .build()
-            credentialManager.getCredential(
-                context = mutableContext,
-                request = fallbackReq,
-            )
+            try {
+                credentialManager.getCredential(
+                    context = activity,
+                    request = fallbackReq,
+                )
+            } catch (inner: Exception) {
+                throw CredentialFallbackException(
+                    "Native Credential Manager unavailable (${inner.localizedMessage ?: inner::class.simpleName})",
+                    inner
+                )
+            }
         } catch (e: GetCredentialCancellationException) {
-            throw IllegalStateException("Sign-in cancelled", e)
+            throw CredentialFallbackException(
+                "Credential Manager cancelled (${e.errorMessage ?: "check SHA-1/Client ID or use Browser OAuth"})",
+                e
+            )
         }
 
         val credential = response.credential
@@ -120,27 +172,156 @@ class GoogleDriveBackupManager {
         }
     }
 
+    /**
+     * Launches Chrome Custom Tabs (with external browser fallback) for Google OAuth 2.0 PKCE flow
+     * requesting OpenID userinfo + Google Drive appDataFolder scope.
+     */
+    fun launchChromeCustomTabsOAuth(context: Context, rawClientId: String): Result<Unit> = runCatching {
+        val clientId = rawClientId.trim()
+        require(clientId.isNotEmpty()) { "GOOGLE_CLIENT_ID is empty" }
+
+        val verifier = generateRandomUrlSafe(48)
+        val challenge = sha256CodeChallenge(verifier)
+        val state = generateRandomUrlSafe(24)
+
+        pendingCodeVerifier = verifier
+        pendingOAuthState = state
+        pendingOAuthClientId = clientId
+
+        val scopeStr = "$SCOPE_OPENID $SCOPE_EMAIL $SCOPE_PROFILE $SCOPE_DRIVE_APPDATA"
+        val authUri = Uri.parse(GOOGLE_AUTH_ENDPOINT).buildUpon()
+            .appendQueryParameter("client_id", clientId)
+            .appendQueryParameter("redirect_uri", REDIRECT_URI)
+            .appendQueryParameter("response_type", "code")
+            .appendQueryParameter("scope", scopeStr)
+            .appendQueryParameter("code_challenge", challenge)
+            .appendQueryParameter("code_challenge_method", "S256")
+            .appendQueryParameter("state", state)
+            .appendQueryParameter("prompt", "select_account consent")
+            .build()
+
+        val colorParams = CustomTabColorSchemeParams.Builder()
+            .setToolbarColor(0xFF0F2547.toInt())
+            .build()
+
+        val customTabsIntent = CustomTabsIntent.Builder()
+            .setDefaultColorSchemeParams(colorParams)
+            .setShowTitle(true)
+            .build()
+
+        try {
+            customTabsIntent.launchUrl(context, authUri)
+        } catch (_: Exception) {
+            val externalIntent = Intent(Intent.ACTION_VIEW, authUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(externalIntent)
+        }
+    }
+
+    /**
+     * Completes the Chrome Custom Tabs / external browser OAuth redirect by validating state,
+     * exchanging the authorization code with PKCE code_verifier, and fetching user profile.
+     */
+    suspend fun completeBrowserOAuthRedirect(uri: Uri): Result<BrowserOAuthResult> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val err = uri.getQueryParameter("error")
+                if (!err.isNullOrBlank()) {
+                    val desc = uri.getQueryParameter("error_description") ?: err
+                    throw IllegalStateException("Google OAuth error: $desc")
+                }
+
+                val returnedState = uri.getQueryParameter("state")
+                val expectedState = pendingOAuthState
+                if (expectedState == null || returnedState != expectedState) {
+                    throw IllegalStateException("OAuth state mismatch. Please try signing in again.")
+                }
+
+                val code = uri.getQueryParameter("code")
+                    ?: throw IllegalStateException("Missing authorization code in redirect URI")
+                val verifier = pendingCodeVerifier
+                    ?: throw IllegalStateException("Missing PKCE verifier")
+                val clientId = pendingOAuthClientId
+                    ?: throw IllegalStateException("Missing OAuth Client ID")
+
+                pendingCodeVerifier = null
+                pendingOAuthState = null
+
+                val formBody = FormBody.Builder()
+                    .add("code", code)
+                    .add("client_id", clientId)
+                    .add("code_verifier", verifier)
+                    .add("redirect_uri", REDIRECT_URI)
+                    .add("grant_type", "authorization_code")
+                    .build()
+
+                val tokenReq = Request.Builder()
+                    .url(GOOGLE_TOKEN_ENDPOINT)
+                    .post(formBody)
+                    .build()
+
+                val accessToken = httpClient.newCall(tokenReq).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        val errJson = runCatching { JSONObject(raw) }.getOrNull()
+                        val msg = errJson?.optString("error_description")
+                            ?.ifBlank { errJson.optString("error") }
+                            ?: "HTTP ${response.code}"
+                        throw IllegalStateException("Token exchange failed: $msg")
+                    }
+                    val json = JSONObject(raw)
+                    json.optString("access_token").takeIf { it.isNotBlank() }
+                        ?: throw IllegalStateException("Access token missing in token response")
+                }
+
+                val account = fetchUserInfo(accessToken).getOrElse {
+                    GoogleAccountInfo(email = "Google Account", displayName = "Google User")
+                }
+
+                BrowserOAuthResult(account = account, accessToken = accessToken)
+            }
+        }
+
     suspend fun signOut(context: Context) {
+        pendingCodeVerifier = null
+        pendingOAuthState = null
+        pendingOAuthClientId = null
         runCatching {
             val credentialManager = CredentialManager.create(context)
             credentialManager.clearCredentialState(ClearCredentialStateRequest())
         }
     }
 
-    suspend fun authorizeDriveAppData(activity: Activity): Result<DriveAuthOutcome> = runCatching {
+    /**
+     * Requests native Google Play Services AuthorizationClient consent.
+     * When [includeIdentityScopes] is true, also requests openid/email/profile so it can
+     * identify the user via userinfo endpoint even if Credential Manager did not sign in first.
+     */
+    suspend fun authorizeDriveAppData(
+        activity: Activity,
+        includeIdentityScopes: Boolean = false,
+    ): Result<DriveAuthOutcome> = runCatching {
+        val scopes = if (includeIdentityScopes) {
+            listOf(
+                Scope(SCOPE_OPENID),
+                Scope(SCOPE_EMAIL),
+                Scope(SCOPE_PROFILE),
+                Scope(SCOPE_DRIVE_APPDATA),
+            )
+        } else {
+            listOf(Scope(SCOPE_DRIVE_APPDATA))
+        }
+
         val authorizationRequest = AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(Scope(SCOPE_DRIVE_APPDATA)))
+            .setRequestedScopes(scopes)
             .build()
 
         val result = suspendCancellableCoroutine { cont ->
             Identity.getAuthorizationClient(activity)
                 .authorize(authorizationRequest)
-                .addOnSuccessListener { authResult ->
-                    cont.resume(authResult)
-                }
-                .addOnFailureListener { exc ->
-                    cont.resumeWithException(exc)
-                }
+                .addOnSuccessListener { authResult -> cont.resume(authResult) }
+                .addOnFailureListener { exc -> cont.resumeWithException(exc) }
         }
 
         if (result.hasResolution()) {
@@ -175,6 +356,27 @@ class GoogleDriveBackupManager {
             if (!result.hasResolution()) result.accessToken else null
         }.getOrNull()
     }
+
+    suspend fun fetchUserInfo(accessToken: String): Result<GoogleAccountInfo> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url(GOOGLE_USERINFO_ENDPOINT)
+                    .header("Authorization", "Bearer $accessToken")
+                    .get()
+                    .build()
+
+                httpClient.newCall(req).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException("UserInfo failed (${response.code})")
+                    }
+                    val json = JSONObject(response.body?.string().orEmpty())
+                    val email = json.optString("email", "").ifBlank { "Google Account" }
+                    val name = json.optString("name", "").ifBlank { email }
+                    GoogleAccountInfo(email = email, displayName = name)
+                }
+            }
+        }
 
     suspend fun backupJsonToDrive(accessToken: String, jsonPayload: String): Result<Long> =
         withContext(Dispatchers.IO) {
@@ -269,5 +471,30 @@ class GoogleDriveBackupManager {
             if (files.length() == 0) return null
             return files.optJSONObject(0)?.optString("id")?.takeIf { it.isNotBlank() }
         }
+    }
+
+    @Suppress("DEPRECATION")
+    fun getAppSigningSha1(context: Context): String {
+        return runCatching {
+            val pm = context.packageManager
+            val pkg = context.packageName
+            val certBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+                val signingInfo = info.signingInfo
+                val sigs = if (signingInfo?.hasMultipleSigners() == true) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo?.signingCertificateHistory
+                }
+                sigs?.firstOrNull()?.toByteArray()
+            } else {
+                val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES)
+                info.signatures?.firstOrNull()?.toByteArray()
+            }
+            if (certBytes == null) return@runCatching "Unavailable"
+            val md = MessageDigest.getInstance("SHA-1")
+            val digest = md.digest(certBytes)
+            digest.joinToString(":") { "%02X".format(it) }
+        }.getOrDefault("Unavailable")
     }
 }

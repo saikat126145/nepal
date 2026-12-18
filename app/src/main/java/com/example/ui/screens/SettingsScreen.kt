@@ -11,14 +11,17 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,24 +31,18 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -66,10 +63,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.AmberBorder
 import com.example.ui.theme.AmberGold
-import com.example.ui.theme.AmberSoft
-import com.example.ui.theme.AmberText
 import com.example.ui.theme.BlueBorder
 import com.example.ui.theme.BluePrimary
 import com.example.ui.theme.BlueSurface
@@ -84,8 +78,6 @@ import com.example.ui.theme.RoseSurface
 import com.example.ui.theme.RoyalNavy
 import com.example.ui.theme.SlateBackground
 import com.example.ui.theme.SlateBorder
-import com.example.ui.theme.SlateInputBorder
-import com.example.ui.theme.SlateSurfaceAlt
 import com.example.ui.theme.SlateTextPrimary
 import com.example.ui.theme.SlateTextSecondary
 import com.example.ui.viewmodel.KhataUiState
@@ -95,10 +87,8 @@ import com.example.util.DateUtil
 fun SettingsScreen(
     state: KhataUiState,
     onClose: () -> Unit,
-    onSaveGoogleClientId: (String) -> Unit,
-    onSignInWithGoogle: (String) -> Unit,
+    onSignInWithGoogle: (Activity) -> Unit,
     onSignOutGoogle: () -> Unit,
-    onAuthorizeDrive: (Activity) -> Unit,
     onToggleAutoDriveBackup: (Boolean) -> Unit,
     onBackupToDriveNow: (Activity) -> Unit,
     onRestoreFromDrive: (Activity) -> Unit,
@@ -113,9 +103,6 @@ fun SettingsScreen(
     val context = LocalContext.current
     val activity = context as? Activity
 
-    var clientIdInput by remember(settings.googleClientId) {
-        mutableStateOf(settings.googleClientId)
-    }
     var showClearConfirm by remember { mutableStateOf(false) }
 
     if (showClearConfirm) {
@@ -149,6 +136,9 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                        )
                         .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -185,7 +175,7 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                // SECTION 1: Google Sign-In & Auto Google Drive Backup (drive.appdata)
+                // SECTION 1: Simple Google Sign-In & Auto Google Drive Backup
                 item {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
@@ -216,73 +206,45 @@ fun SettingsScreen(
                                 )
                             }
 
-                            // Editable GOOGLE_CLIENT_ID field
-                            OutlinedTextField(
-                                value = clientIdInput,
-                                onValueChange = { clientIdInput = it },
-                                label = { Text(s.googleClientIdLabel, fontWeight = FontWeight.Bold) },
-                                placeholder = { Text(s.googleClientIdHint, style = MaterialTheme.typography.bodySmall) },
-                                leadingIcon = {
-                                    Icon(Icons.Default.Key, contentDescription = null, tint = RoyalNavy, modifier = Modifier.size(18.dp))
-                                },
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = SlateSurfaceAlt,
-                                    unfocusedContainerColor = SlateSurfaceAlt,
-                                    focusedBorderColor = BluePrimary,
-                                    unfocusedBorderColor = SlateInputBorder,
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("google_client_id_input"),
-                            )
-
-                            OutlinedButton(
-                                onClick = { onSaveGoogleClientId(clientIdInput) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("save_client_id_button"),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, RoyalNavy),
-                            ) {
-                                Icon(Icons.Default.Save, contentDescription = null, tint = RoyalNavy, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(s.saveClientId, color = RoyalNavy, fontWeight = FontWeight.Bold)
-                            }
-
-                            HorizontalDivider(color = SlateBorder)
-
-                            // Google Sign-In Status / Action
                             if (settings.signedInEmail.isBlank()) {
-                                Button(
-                                    onClick = { onSignInWithGoogle(clientIdInput) },
-                                    enabled = !state.isSigningIn,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("google_sign_in_button"),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = RoyalNavy,
-                                        contentColor = AmberGold,
-                                    ),
-                                ) {
-                                    if (state.isSigningIn) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = AmberGold,
+                                if (activity != null) {
+                                    Button(
+                                        onClick = { onSignInWithGoogle(activity) },
+                                        enabled = !state.isSigningIn,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(52.dp)
+                                            .testTag("google_sign_in_button"),
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = RoyalNavy,
+                                            contentColor = AmberGold,
+                                        ),
+                                    ) {
+                                        if (state.isSigningIn) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = AmberGold,
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Default.AccountCircle,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                        }
+                                        Text(
+                                            text = s.signInWithGoogle,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.ExtraBold,
                                         )
-                                        Spacer(Modifier.width(8.dp))
-                                    } else {
-                                        Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = Modifier.size(20.dp))
-                                        Spacer(Modifier.width(8.dp))
                                     }
-                                    Text(s.signInWithGoogle, fontWeight = FontWeight.ExtraBold)
                                 }
                             } else {
+                                // Signed-in Gmail card
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = BlueSurface,
@@ -302,7 +264,7 @@ fun SettingsScreen(
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(38.dp)
+                                                    .size(40.dp)
                                                     .clip(CircleShape)
                                                     .background(RoyalNavy),
                                                 contentAlignment = Alignment.Center,
@@ -342,133 +304,115 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
-                            }
 
-                            // Drive Authorization Status Pill
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (settings.driveAuthorized) EmeraldSurface else AmberSoft,
-                                border = BorderStroke(1.dp, if (settings.driveAuthorized) EmeraldBorder else AmberBorder),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = if (settings.driveAuthorized) Icons.Default.CloudDone else Icons.Default.CloudOff,
-                                        contentDescription = null,
-                                        tint = if (settings.driveAuthorized) EmeraldDark else AmberText,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = if (settings.driveAuthorized) s.driveAuthorizedBadge else s.driveNotAuthorizedBadge,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (settings.driveAuthorized) EmeraldDark else AmberText,
-                                    )
-                                }
-                            }
-
-                            if (!settings.driveAuthorized && activity != null) {
-                                OutlinedButton(
-                                    onClick = { onAuthorizeDrive(activity) },
-                                    enabled = !state.isSyncingDrive,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("authorize_drive_button"),
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, BluePrimary),
-                                ) {
-                                    Text(s.authorizeDrive, color = BluePrimary, fontWeight = FontWeight.Bold)
-                                }
-                            }
-
-                            // Auto Drive Backup Toggle
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                    Text(
-                                        text = s.autoDriveBackupLabel,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = SlateTextPrimary,
-                                    )
-                                    Text(
-                                        text = s.autoDriveBackupDesc,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = SlateTextSecondary,
-                                    )
-                                }
-                                Switch(
-                                    checked = settings.autoDriveBackup,
-                                    onCheckedChange = onToggleAutoDriveBackup,
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = Color.White,
-                                        checkedTrackColor = EmeraldPrimary,
-                                    ),
-                                    modifier = Modifier.testTag("auto_drive_backup_switch"),
-                                )
-                            }
-
-                            // Backup Now & Restore from Drive
-                            if (activity != null) {
+                                // Auto Drive Backup Toggle
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    Button(
-                                        onClick = { onBackupToDriveNow(activity) },
-                                        enabled = !state.isSyncingDrive,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("drive_backup_now_button"),
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
-                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                        Text(
+                                            text = s.autoDriveBackupLabel,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = SlateTextPrimary,
+                                        )
+                                        Text(
+                                            text = s.autoDriveBackupDesc,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SlateTextSecondary,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = settings.autoDriveBackup,
+                                        onCheckedChange = onToggleAutoDriveBackup,
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = EmeraldPrimary,
+                                        ),
+                                        modifier = Modifier.testTag("auto_drive_backup_switch"),
+                                    )
+                                }
+
+                                // Backup Now & Restore from Drive
+                                if (activity != null) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        if (state.isSyncingDrive) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(16.dp),
-                                                strokeWidth = 2.dp,
-                                                color = Color.White,
-                                            )
-                                        } else {
-                                            Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Button(
+                                            onClick = { onBackupToDriveNow(activity) },
+                                            enabled = !state.isSyncingDrive,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("drive_backup_now_button"),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary),
+                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                        ) {
+                                            if (state.isSyncingDrive) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = Color.White,
+                                                )
+                                            } else {
+                                                Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(s.backupNow, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = { onRestoreFromDrive(activity) },
+                                            enabled = !state.isSyncingDrive,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("drive_restore_button"),
+                                            shape = RoundedCornerShape(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                        ) {
+                                            Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text(s.backupNow, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                                            Text(s.restoreFromDrive, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                                         }
                                     }
+                                }
 
-                                    OutlinedButton(
-                                        onClick = { onRestoreFromDrive(activity) },
-                                        enabled = !state.isSyncingDrive,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("drive_restore_button"),
-                                        shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                if (settings.driveAuthorized) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = EmeraldSurface,
+                                        border = BorderStroke(1.dp, EmeraldBorder),
                                     ) {
-                                        Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(s.restoreFromDrive, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.CloudDone,
+                                                contentDescription = null,
+                                                tint = EmeraldDark,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Text(
+                                                text = if (settings.lastDriveBackupMillis > 0L) {
+                                                    "${s.lastSyncedPrefix} ${DateUtil.formatDateTime(settings.lastDriveBackupMillis)}"
+                                                } else {
+                                                    s.driveAuthorizedBadge
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = EmeraldDark,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
                                     }
                                 }
-                            }
-
-                            if (settings.lastDriveBackupMillis > 0L) {
-                                Text(
-                                    text = "${s.lastSyncedPrefix} ${DateUtil.formatDateTime(settings.lastDriveBackupMillis)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = EmeraldDark,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
                             }
 
                             state.driveStatusNote?.let { note ->

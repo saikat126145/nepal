@@ -16,9 +16,12 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
     name = "khata_settings"
 )
 
+const val DEFAULT_GOOGLE_CLIENT_ID =
+    "392378995262-qegka6uqikg7k7q3cl2iptj919fhgb48.apps.googleusercontent.com"
+
 data class AppSettings(
     val language: String = "bn",
-    val googleClientId: String = "",
+    val googleClientId: String = DEFAULT_GOOGLE_CLIENT_ID,
     val signedInEmail: String = "",
     val signedInName: String = "",
     val driveAuthorized: Boolean = false,
@@ -43,7 +46,7 @@ class SettingsPreferences(private val context: Context) {
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         AppSettings(
             language = prefs[Keys.LANGUAGE] ?: "bn",
-            googleClientId = prefs[Keys.GOOGLE_CLIENT_ID] ?: "",
+            googleClientId = prefs[Keys.GOOGLE_CLIENT_ID]?.takeIf { it.isNotBlank() } ?: DEFAULT_GOOGLE_CLIENT_ID,
             signedInEmail = prefs[Keys.SIGNED_IN_EMAIL] ?: "",
             signedInName = prefs[Keys.SIGNED_IN_NAME] ?: "",
             driveAuthorized = prefs[Keys.DRIVE_AUTHORIZED] ?: false,

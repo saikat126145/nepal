@@ -22,6 +22,59 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      - name: Generate Android launcher icons from logo.png
+        run: |
+          python3 - <<'PY'
+          import os, subprocess, sys
+
+          candidates = [
+              "app/src/main/res/drawable/logo.png",
+              "logo.png",
+              "public/assets/aistudio/Gemini_Generated_Image_d6b97549f7368af2_9534ad9f.png",
+          ]
+          src = next((p for p in candidates if os.path.exists(p)), None)
+          if not src:
+              print("No logo.png found, skipping icon generation")
+              sys.exit(0)
+
+          try:
+              from PIL import Image, ImageDraw
+          except ImportError:
+              subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "Pillow"])
+              from PIL import Image, ImageDraw
+
+          res_dir = "app/src/main/res"
+          fg_img_path = os.path.join(res_dir, "drawable", "ic_launcher_foreground_img.png")
+          os.makedirs(os.path.dirname(fg_img_path), exist_ok=True)
+
+          logo = Image.open(src).convert("RGBA")
+          bg = Image.new("RGBA", (432, 432), (20, 36, 62, 255))
+          logo_fg = logo.resize((432, 432), Image.Resampling.LANCZOS)
+          bg.alpha_composite(logo_fg)
+          bg.save(fg_img_path, "PNG")
+
+          densities = [("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)]
+          for name, size in densities:
+              d = os.path.join(res_dir, f"mipmap-{name}")
+              os.makedirs(d, exist_ok=True)
+              for old_webp in ("ic_launcher.webp", "ic_launcher_round.webp"):
+                  wp = os.path.join(d, old_webp)
+                  if os.path.exists(wp):
+                      os.remove(wp)
+
+              sq = bg.resize((size, size), Image.Resampling.LANCZOS)
+              sq.save(os.path.join(d, "ic_launcher.png"), "PNG")
+
+              mask = Image.new("L", (size, size), 0)
+              draw = ImageDraw.Draw(mask)
+              draw.ellipse((0, 0, size - 1, size - 1), fill=255)
+              rd = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+              rd.paste(sq, (0, 0), mask)
+              rd.save(os.path.join(d, "ic_launcher_round.png"), "PNG")
+
+          print(f"Generated all launcher icons from {src}")
+          PY
+
       - name: Accept Android SDK licenses & install SDK 37
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
