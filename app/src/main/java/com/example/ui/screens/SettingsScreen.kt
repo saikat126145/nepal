@@ -34,6 +34,8 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -95,6 +97,9 @@ fun SettingsScreen(
     onExportJsonBackup: () -> Unit,
     onPickJsonRestoreFile: () -> Unit,
     onClearAllData: () -> Unit,
+    onTogglePinLock: (Boolean) -> Unit,
+    onSavePin: (String, Boolean) -> Unit,
+    onVerifyCurrentPin: suspend (String) -> Boolean,
 ) {
     BackHandler(onBack = onClose)
 
@@ -104,6 +109,20 @@ fun SettingsScreen(
     val activity = context as? Activity
 
     var showClearConfirm by remember { mutableStateOf(false) }
+    var pinSetupMode by remember { mutableStateOf<PinSetupMode?>(null) }
+
+    pinSetupMode?.let { mode ->
+        PinSetupDialog(
+            mode = mode,
+            strings = s,
+            onVerifyCurrentPin = onVerifyCurrentPin,
+            onPinConfirmed = { newPin ->
+                onSavePin(newPin, true)
+                pinSetupMode = null
+            },
+            onDismiss = { pinSetupMode = null },
+        )
+    }
 
     if (showClearConfirm) {
         AlertDialog(
@@ -426,7 +445,108 @@ fun SettingsScreen(
                     }
                 }
 
-                // SECTION 2: Local JSON Backup & Clear All Data
+                // SECTION 2: App Lock & 4-Digit PIN
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.dp, SlateBorder),
+                        shadowElevation = 1.dp,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = RoyalNavy,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Text(
+                                    text = s.appLockSection,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = RoyalNavy,
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 12.dp),
+                                ) {
+                                    Text(
+                                        text = s.appLockToggleLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = SlateTextPrimary,
+                                    )
+                                    Text(
+                                        text = if (settings.pinLockEnabled) s.appLockEnabledDesc else s.appLockDisabledDesc,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (settings.pinLockEnabled) EmeraldDark else SlateTextSecondary,
+                                    )
+                                }
+                                Switch(
+                                    checked = settings.pinLockEnabled,
+                                    onCheckedChange = { wantEnabled ->
+                                        if (wantEnabled && !settings.hasPinSet) {
+                                            pinSetupMode = PinSetupMode.SET_NEW
+                                        } else {
+                                            onTogglePinLock(wantEnabled)
+                                        }
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = EmeraldPrimary,
+                                    ),
+                                    modifier = Modifier.testTag("app_lock_switch"),
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    pinSetupMode = if (settings.hasPinSet) {
+                                        PinSetupMode.CHANGE_EXISTING
+                                    } else {
+                                        PinSetupMode.SET_NEW
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("change_pin_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, SlateBorder),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Key,
+                                    contentDescription = null,
+                                    tint = RoyalNavy,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (settings.hasPinSet) s.changePinButton else s.setPinButton,
+                                    color = RoyalNavy,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // SECTION 3: Local JSON Backup & Clear All Data
                 item {
                     Surface(
                         shape = RoundedCornerShape(18.dp),

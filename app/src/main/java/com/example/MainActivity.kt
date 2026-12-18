@@ -11,12 +11,20 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.auth.GoogleDriveBackupManager
 import com.example.export.ExportResult
@@ -24,8 +32,10 @@ import com.example.export.ReportExporter
 import com.example.ui.components.ExportReadyDialog
 import com.example.ui.screens.IndividualReportScreen
 import com.example.ui.screens.MainLedgerScreen
+import com.example.ui.screens.PinLockScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.NepalBaburKhataTheme
+import com.example.ui.theme.RoyalNavy
 import com.example.ui.viewmodel.KhataUiEvent
 import com.example.ui.viewmodel.KhataViewModel
 
@@ -97,6 +107,25 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val lifecycleOwner = LocalLifecycleOwner.current
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        when (event) {
+                            Lifecycle.Event.ON_STOP -> {
+                                if (!isChangingConfigurations) {
+                                    khataViewModel.onAppStopped()
+                                }
+                            }
+                            Lifecycle.Event.ON_START -> {
+                                khataViewModel.onAppStarted()
+                            }
+                            else -> Unit
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
+
                 LaunchedEffect(Unit) {
                     khataViewModel.events.collect { event ->
                         when (event) {
@@ -104,6 +133,7 @@ class MainActivity : ComponentActivity() {
                                 Toast.makeText(context, event.message, Toast.LENGTH_SHORT).show()
                             }
                             is KhataUiEvent.LaunchDriveConsent -> {
+                                khataViewModel.markLaunchingExternalActivity()
                                 val req = IntentSenderRequest.Builder(event.pendingIntent.intentSender).build()
                                 driveConsentLauncher.launch(req)
                             }
@@ -120,6 +150,7 @@ class MainActivity : ComponentActivity() {
                         strings = state.strings,
                         onDismiss = { pendingExportDialog = null },
                         onOpen = { item ->
+                            khataViewModel.markLaunchingExternalActivity()
                             runCatching {
                                 context.startActivity(ReportExporter.buildViewIntent(item))
                             }.onFailure {
@@ -127,9 +158,11 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onShare = { item ->
+                            khataViewModel.markLaunchingExternalActivity()
                             context.startActivity(ReportExporter.buildShareIntent(context, item))
                         },
                         onSaveToDevice = { item ->
+                            khataViewModel.markLaunchingExternalActivity()
                             fileToSaveToDevice = item
                             pendingExportDialog = null
                             createDocumentLauncher.launch(item.fileName)
@@ -138,6 +171,21 @@ class MainActivity : ComponentActivity() {
                 }
 
                 when {
+                    !state.isSettingsLoaded -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(RoyalNavy)
+                        )
+                    }
+                    state.isAppLocked -> {
+                        PinLockScreen(
+                            errorMessage = state.pinErrorMessage,
+                            onClearError = khataViewModel::clearPinError,
+                            onSubmitPin = khataViewModel::submitUnlockPin,
+                            onBackMinimize = { moveTaskToBack(true) },
+                        )
+                    }
                     state.showSettings -> {
                         SettingsScreen(
                             state = state,
@@ -151,9 +199,13 @@ class MainActivity : ComponentActivity() {
                             onRestoreFromDrive = { act -> khataViewModel.authorizeDriveAndRestore(act) },
                             onExportJsonBackup = khataViewModel::exportLocalJsonBackup,
                             onPickJsonRestoreFile = {
+                                khataViewModel.markLaunchingExternalActivity()
                                 jsonOpenLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                             },
                             onClearAllData = khataViewModel::clearAllData,
+                            onTogglePinLock = khataViewModel::setPinLockEnabled,
+                            onSavePin = khataViewModel::saveNewPin,
+                            onVerifyCurrentPin = khataViewModel::verifyPinForSettings,
                         )
                     }
                     state.individualName != null -> {

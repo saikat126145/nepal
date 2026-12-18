@@ -12,6 +12,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
+import java.security.MessageDigest
+import java.security.SecureRandom
+
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "khata_settings"
 )
@@ -28,6 +31,8 @@ data class AppSettings(
     val autoDriveBackup: Boolean = true,
     val lastDriveBackupMillis: Long = 0L,
     val hasSeededDemo: Boolean = false,
+    val pinLockEnabled: Boolean = false,
+    val hasPinSet: Boolean = false,
 )
 
 class SettingsPreferences(private val context: Context) {
@@ -41,9 +46,13 @@ class SettingsPreferences(private val context: Context) {
         val AUTO_DRIVE_BACKUP = booleanPreferencesKey("auto_drive_backup")
         val LAST_DRIVE_BACKUP = longPreferencesKey("last_drive_backup")
         val HAS_SEEDED_DEMO = booleanPreferencesKey("has_seeded_demo")
+        val PIN_LOCK_ENABLED = booleanPreferencesKey("pin_lock_enabled")
+        val APP_PIN_HASH = stringPreferencesKey("app_pin_hash")
+        val APP_PIN_SALT = stringPreferencesKey("app_pin_salt")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
+        val hasHash = !prefs[Keys.APP_PIN_HASH].isNullOrBlank()
         AppSettings(
             language = prefs[Keys.LANGUAGE] ?: "bn",
             googleClientId = prefs[Keys.GOOGLE_CLIENT_ID]?.takeIf { it.isNotBlank() } ?: DEFAULT_GOOGLE_CLIENT_ID,
@@ -53,6 +62,8 @@ class SettingsPreferences(private val context: Context) {
             autoDriveBackup = prefs[Keys.AUTO_DRIVE_BACKUP] ?: true,
             lastDriveBackupMillis = prefs[Keys.LAST_DRIVE_BACKUP] ?: 0L,
             hasSeededDemo = prefs[Keys.HAS_SEEDED_DEMO] ?: false,
+            pinLockEnabled = (prefs[Keys.PIN_LOCK_ENABLED] ?: false) && hasHash,
+            hasPinSet = hasHash,
         )
     }
 
@@ -95,5 +106,42 @@ class SettingsPreferences(private val context: Context) {
 
     suspend fun markDemoSeeded() {
         context.settingsDataStore.edit { it[Keys.HAS_SEEDED_DEMO] = true }
+    }
+
+    suspend fun setPin(pin: String, enableLock: Boolean = true) {
+        require(pin.length == 4 && pin.all { it.isDigit() }) { "PIN must be 4 digits" }
+        val saltBytes = ByteArray(16)
+        SecureRandom().nextBytes(saltBytes)
+        val saltHex = saltBytes.joinToString("") { "%02x".format(it) }
+        val hashHex = hashPin(saltHex, pin)
+        context.settingsDataStore.edit {
+            it[Keys.APP_PIN_SALT] = saltHex
+            it[Keys.APP_PIN_HASH] = hashHex
+            it[Keys.PIN_LOCK_ENABLED] = enableLock
+        }
+    }
+
+    suspend fun setPinLockEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[Keys.PIN_LOCK_ENABLED] = enabled
+        }
+    }
+
+    suspend fun verifyPin(pin: String): Boolean {
+        if (pin.length != 4 || !pin.all { it.isDigit() }) return false
+        val prefs = context.settingsDataStore.data.first()
+        val saltHex = prefs[Keys.APP_PIN_SALT] ?: return false
+        val storedHash = prefs[Keys.APP_PIN_HASH] ?: return false
+        val computedHash = hashPin(saltHex, pin)
+        return MessageDigest.isEqual(
+            storedHash.toByteArray(Charsets.UTF_8),
+            computedHash.toByteArray(Charsets.UTF_8),
+        )
+    }
+
+    private fun hashPin(saltHex: String, pin: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("$saltHex:$pin".toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
     }
 }

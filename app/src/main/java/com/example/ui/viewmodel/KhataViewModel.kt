@@ -58,6 +58,9 @@ data class KhataUiState(
     val isSigningIn: Boolean = false,
     val isSyncingDrive: Boolean = false,
     val driveStatusNote: String? = null,
+    val isSettingsLoaded: Boolean = false,
+    val isAppLocked: Boolean = false,
+    val pinErrorMessage: String? = null,
 ) {
     val suggestedNames: List<String>
         get() = entries.map { it.name }.distinct()
@@ -110,6 +113,10 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
     private val isSigningInFlow = MutableStateFlow(false)
     private val isSyncingDriveFlow = MutableStateFlow(false)
     private val driveStatusNoteFlow = MutableStateFlow<String?>(null)
+    private val isSettingsLoadedFlow = MutableStateFlow(false)
+    private val isAppLockedFlow = MutableStateFlow(false)
+    private val pinErrorMessageFlow = MutableStateFlow<String?>(null)
+    private var suppressNextRelock = false
 
     private enum class PendingDriveAction { AUTHORIZE_ONLY, SIGN_IN_AND_AUTHORIZE, BACKUP, RESTORE }
     private var pendingDriveAction = PendingDriveAction.AUTHORIZE_ONLY
@@ -153,7 +160,15 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
             Triple(signingIn, syncing, note)
         }
 
-        uiState = combine(coreFlow, uiControlsFlow, authStatusFlow) { core, ctrl, auth ->
+        val lockStatusFlow = combine(
+            isSettingsLoadedFlow,
+            isAppLockedFlow,
+            pinErrorMessageFlow,
+        ) { loaded, locked, pinErr ->
+            Triple(loaded, locked, pinErr)
+        }
+
+        uiState = combine(coreFlow, uiControlsFlow, authStatusFlow, lockStatusFlow) { core, ctrl, auth, lock ->
             KhataUiState(
                 entries = core.entries,
                 settings = core.settings,
@@ -169,6 +184,9 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
                 isSigningIn = auth.first,
                 isSyncingDrive = auth.second,
                 driveStatusNote = auth.third,
+                isSettingsLoaded = lock.first,
+                isAppLocked = lock.second,
+                pinErrorMessage = lock.third,
             )
         }.stateIn(
             scope = viewModelScope,
@@ -177,6 +195,11 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         viewModelScope.launch {
+            val initialSettings = repository.getSettingsSnapshot()
+            if (initialSettings.pinLockEnabled && initialSettings.hasPinSet) {
+                isAppLockedFlow.value = true
+            }
+            isSettingsLoadedFlow.value = true
             repository.seedInitialDataIfNeeded()
         }
     }
@@ -213,6 +236,62 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
     fun closeSettings() {
         showSettingsFlow.value = false
     }
+
+    // ==================== LOCAL 4-DIGIT PIN APP LOCK ====================
+
+    fun markLaunchingExternalActivity() {
+        suppressNextRelock = true
+    }
+
+    fun onAppStopped() {
+        if (suppressNextRelock) {
+            return
+        }
+        val settings = uiState.value.settings
+        if (settings.pinLockEnabled && settings.hasPinSet) {
+            pinErrorMessageFlow.value = null
+            isAppLockedFlow.value = true
+        }
+    }
+
+    fun onAppStarted() {
+        suppressNextRelock = false
+    }
+
+    fun clearPinError() {
+        pinErrorMessageFlow.value = null
+    }
+
+    fun submitUnlockPin(pin: String) {
+        viewModelScope.launch {
+            if (repository.verifyPin(pin)) {
+                pinErrorMessageFlow.value = null
+                isAppLockedFlow.value = false
+            } else {
+                pinErrorMessageFlow.value = strings().pinWrongError
+            }
+        }
+    }
+
+    fun setPinLockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setPinLockEnabled(enabled)
+            _events.tryEmit(
+                KhataUiEvent.Toast(
+                    if (enabled) strings().toastPinEnabled else strings().toastPinDisabled
+                )
+            )
+        }
+    }
+
+    fun saveNewPin(pin: String, enableLock: Boolean = true) {
+        viewModelScope.launch {
+            repository.setPin(pin, enableLock)
+            _events.tryEmit(KhataUiEvent.Toast(strings().toastPinSaved))
+        }
+    }
+
+    suspend fun verifyPinForSettings(pin: String): Boolean = repository.verifyPin(pin)
 
     fun setMainFilterMode(mode: MainFilterMode) {
         filterModeFlow.value = mode
@@ -402,6 +481,7 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
      * 3. If native Play Services auth is unavailable/cancelled on device, falls back to Chrome Custom Tabs PKCE.
      */
     fun signInWithGoogle(activity: Activity, clientIdOverride: String? = null) {
+        markLaunchingExternalActivity()
         viewModelScope.launch {
             val clientId = (clientIdOverride ?: uiState.value.settings.googleClientId)
                 .trim()
@@ -572,6 +652,7 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun requestDriveAuth(activity: Activity) {
+        markLaunchingExternalActivity()
         viewModelScope.launch {
             isSyncingDriveFlow.value = true
             val res = driveManager.authorizeDriveAppData(activity)
