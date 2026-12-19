@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -36,6 +37,7 @@ import com.example.export.ExportResult
 import com.example.export.ReportExporter
 import com.example.ui.components.AnimatedSplashOverlay
 import com.example.ui.components.ExportReadyDialog
+import com.example.ui.components.PlayStoreUpdateDialog
 import com.example.ui.screens.IndividualReportScreen
 import com.example.ui.screens.MainLedgerScreen
 import com.example.ui.screens.PinLockScreen
@@ -45,6 +47,11 @@ import com.example.ui.theme.NepalBaburKhataTheme
 import com.example.ui.theme.RoyalNavy
 import com.example.ui.viewmodel.KhataUiEvent
 import com.example.ui.viewmodel.KhataViewModel
+import com.example.update.AppUpdateManager
+import com.example.update.RemoteAppVersion
+import com.example.update.UpdateDownloadState
+import kotlinx.coroutines.launch
+import java.io.File
 
 class MainActivity : FragmentActivity() {
 
@@ -65,6 +72,27 @@ class MainActivity : FragmentActivity() {
                 var pendingExportDialog by remember { mutableStateOf<ExportResult?>(null) }
                 var fileToSaveToDevice by remember { mutableStateOf<ExportResult?>(null) }
                 var showSplash by rememberSaveable { mutableStateOf(true) }
+                var availableUpdate by remember { mutableStateOf<RemoteAppVersion?>(null) }
+                var updateDownloadState by remember { mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle) }
+                var pendingInstallApkFile by remember { mutableStateOf<File?>(null) }
+                val updateScope = rememberCoroutineScope()
+
+                val installPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartActivityForResult()
+                ) {
+                    val apkFile = pendingInstallApkFile
+                    if (apkFile != null && apkFile.exists() && AppUpdateManager.canInstallPackages(context)) {
+                        updateDownloadState = UpdateDownloadState.ReadyToInstall(apkFile)
+                        khataViewModel.markLaunchingExternalActivity()
+                        runCatching {
+                            context.startActivity(AppUpdateManager.buildInstallApkIntent(context, apkFile))
+                        }.onFailure { err ->
+                            updateDownloadState = UpdateDownloadState.Error(
+                                err.localizedMessage ?: "Unable to open installer"
+                            )
+                        }
+                    }
+                }
 
                 // Google Drive Authorization Consent Launcher
                 val driveConsentLauncher = rememberLauncherForActivityResult(
@@ -152,6 +180,13 @@ class MainActivity : FragmentActivity() {
                     }
                 }
 
+                LaunchedEffect("update_check") {
+                    val found = AppUpdateManager.checkForUpdate(BuildConfig.VERSION_CODE)
+                    if (found != null) {
+                        availableUpdate = found
+                    }
+                }
+
                 pendingExportDialog?.let { res ->
                     ExportReadyDialog(
                         result = res,
@@ -176,6 +211,93 @@ class MainActivity : FragmentActivity() {
                             createDocumentLauncher.launch(item.fileName)
                         },
                     )
+                }
+
+                if (!showSplash && state.isSettingsLoaded && !state.isAppLocked) {
+                    availableUpdate?.let { remote ->
+                        PlayStoreUpdateDialog(
+                            strings = state.strings,
+                            currentVersionName = BuildConfig.VERSION_NAME,
+                            remoteVersion = remote,
+                            downloadState = updateDownloadState,
+                            onUpdateClick = {
+                                updateScope.launch {
+                                    updateDownloadState = UpdateDownloadState.Downloading(0f, 0L, 0L)
+                                    val result = AppUpdateManager.downloadApk(
+                                        context = context,
+                                        version = remote,
+                                    ) { progress, downloaded, total ->
+                                        updateScope.launch {
+                                            updateDownloadState = UpdateDownloadState.Downloading(
+                                                progress = progress,
+                                                downloadedBytes = downloaded,
+                                                totalBytes = total,
+                                            )
+                                        }
+                                    }
+                                    result.onSuccess { apkFile ->
+                                        pendingInstallApkFile = apkFile
+                                        if (AppUpdateManager.canInstallPackages(context)) {
+                                            updateDownloadState = UpdateDownloadState.ReadyToInstall(apkFile)
+                                            khataViewModel.markLaunchingExternalActivity()
+                                            runCatching {
+                                                context.startActivity(
+                                                    AppUpdateManager.buildInstallApkIntent(context, apkFile)
+                                                )
+                                            }.onFailure { err ->
+                                                updateDownloadState = UpdateDownloadState.Error(
+                                                    err.localizedMessage ?: "Unable to open installer"
+                                                )
+                                            }
+                                        } else {
+                                            updateDownloadState = UpdateDownloadState.PermissionNeeded(apkFile)
+                                        }
+                                    }.onFailure { err ->
+                                        updateDownloadState = UpdateDownloadState.Error(
+                                            err.localizedMessage ?: "Download failed"
+                                        )
+                                    }
+                                }
+                            },
+                            onInstallClick = {
+                                val apkFile = (updateDownloadState as? UpdateDownloadState.ReadyToInstall)?.apkFile
+                                    ?: pendingInstallApkFile
+                                if (apkFile != null && apkFile.exists()) {
+                                    if (AppUpdateManager.canInstallPackages(context)) {
+                                        khataViewModel.markLaunchingExternalActivity()
+                                        runCatching {
+                                            context.startActivity(
+                                                AppUpdateManager.buildInstallApkIntent(context, apkFile)
+                                            )
+                                        }.onFailure { err ->
+                                            updateDownloadState = UpdateDownloadState.Error(
+                                                err.localizedMessage ?: "Unable to open installer"
+                                            )
+                                        }
+                                    } else {
+                                        pendingInstallApkFile = apkFile
+                                        updateDownloadState = UpdateDownloadState.PermissionNeeded(apkFile)
+                                    }
+                                }
+                            },
+                            onAllowInstallPermissionClick = {
+                                khataViewModel.markLaunchingExternalActivity()
+                                runCatching {
+                                    installPermissionLauncher.launch(
+                                        AppUpdateManager.buildUnknownSourcesSettingsIntent(context)
+                                    )
+                                }.onFailure { err ->
+                                    updateDownloadState = UpdateDownloadState.Error(
+                                        err.localizedMessage ?: "Unable to open settings"
+                                    )
+                                }
+                            },
+                            onDismiss = {
+                                availableUpdate = null
+                                updateDownloadState = UpdateDownloadState.Idle
+                            },
+                        )
+                    }
                 }
 
                 Box(modifier = Modifier.fillMaxSize()) {
