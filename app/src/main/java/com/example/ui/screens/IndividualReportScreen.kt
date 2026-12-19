@@ -29,6 +29,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
@@ -43,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -79,6 +82,7 @@ import com.example.ui.viewmodel.KhataUiState
 import com.example.util.DateUtil
 import com.example.util.KhataStrings
 import com.example.util.MoneyUtil
+import java.util.Locale
 
 @Composable
 fun IndividualReportScreen(
@@ -87,6 +91,7 @@ fun IndividualReportScreen(
     onSetViewTab: (IndViewTab) -> Unit,
     onSetRangeTab: (IndRangeTab) -> Unit,
     onExportIndividual: (ExportFormat) -> Unit,
+    onExportIndividualYearly: (Int, ExportFormat) -> Unit,
     onUpdateEntry: (LedgerEntry) -> Unit,
     onDeleteEntry: (String) -> Unit,
 ) {
@@ -94,7 +99,23 @@ fun IndividualReportScreen(
 
     val s = state.strings
     val personName = state.individualName ?: ""
-    val entries = state.filteredIndividualEntries
+    val allPersonEntries = remember(state.entries, personName) {
+        state.entries.filter { it.name == personName }
+    }
+    val initialYear = remember(personName, allPersonEntries) {
+        allPersonEntries.mapNotNull { it.date.take(4).toIntOrNull() }.maxOrNull() ?: DateUtil.currentYear()
+    }
+    var selectedYear by remember(personName) { mutableIntStateOf(initialYear) }
+
+    val isYearly = state.indRangeTab == IndRangeTab.YEARLY
+    val entries = remember(state.filteredIndividualEntries, allPersonEntries, isYearly, selectedYear) {
+        if (isYearly) {
+            val prefix = "$selectedYear-"
+            allPersonEntries.filter { it.date.startsWith(prefix) }
+        } else {
+            state.filteredIndividualEntries
+        }
+    }
     val totalInc = remember(entries) { entries.filter { it.type == "income" }.sumOf { it.amount } }
     val totalExp = remember(entries) { entries.filter { it.type == "expense" }.sumOf { it.amount } }
     val balance = totalInc - totalExp
@@ -183,9 +204,18 @@ fun IndividualReportScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IndExportChip("Excel", EmeraldPrimary) { onExportIndividual(ExportFormat.EXCEL) }
-                        IndExportChip("PDF", RosePrimary) { onExportIndividual(ExportFormat.PDF) }
-                        IndExportChip("JPG", BluePrimary) { onExportIndividual(ExportFormat.JPG) }
+                        IndExportChip("Excel", EmeraldPrimary) {
+                            if (isYearly) onExportIndividualYearly(selectedYear, ExportFormat.EXCEL)
+                            else onExportIndividual(ExportFormat.EXCEL)
+                        }
+                        IndExportChip("PDF", RosePrimary) {
+                            if (isYearly) onExportIndividualYearly(selectedYear, ExportFormat.PDF)
+                            else onExportIndividual(ExportFormat.PDF)
+                        }
+                        IndExportChip("JPG", BluePrimary) {
+                            if (isYearly) onExportIndividualYearly(selectedYear, ExportFormat.JPG)
+                            else onExportIndividual(ExportFormat.JPG)
+                        }
                     }
                 }
             }
@@ -229,27 +259,29 @@ fun IndividualReportScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = SlateBackground,
-                            ) {
-                                Row(modifier = Modifier.padding(3.dp)) {
-                                    IndSegmentChip(s.tabAll, state.indViewTab == IndViewTab.ALL) {
-                                        onSetViewTab(IndViewTab.ALL)
-                                    }
-                                    IndSegmentChip(s.tabIncome, state.indViewTab == IndViewTab.INCOME) {
-                                        onSetViewTab(IndViewTab.INCOME)
-                                    }
-                                    IndSegmentChip(s.tabExpense, state.indViewTab == IndViewTab.EXPENSE) {
-                                        onSetViewTab(IndViewTab.EXPENSE)
-                                    }
-                                    IndSegmentChip(s.tabTLedger, state.indViewTab == IndViewTab.T_LEDGER) {
-                                        onSetViewTab(IndViewTab.T_LEDGER)
+                            if (!isYearly) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = SlateBackground,
+                                ) {
+                                    Row(modifier = Modifier.padding(3.dp)) {
+                                        IndSegmentChip(s.tabAll, state.indViewTab == IndViewTab.ALL) {
+                                            onSetViewTab(IndViewTab.ALL)
+                                        }
+                                        IndSegmentChip(s.tabIncome, state.indViewTab == IndViewTab.INCOME) {
+                                            onSetViewTab(IndViewTab.INCOME)
+                                        }
+                                        IndSegmentChip(s.tabExpense, state.indViewTab == IndViewTab.EXPENSE) {
+                                            onSetViewTab(IndViewTab.EXPENSE)
+                                        }
+                                        IndSegmentChip(s.tabTLedger, state.indViewTab == IndViewTab.T_LEDGER) {
+                                            onSetViewTab(IndViewTab.T_LEDGER)
+                                        }
                                     }
                                 }
-                            }
 
-                            Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(8.dp))
+                            }
 
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
@@ -265,6 +297,9 @@ fun IndividualReportScreen(
                                     IndSegmentChip(s.rangeMonth, state.indRangeTab == IndRangeTab.MONTH) {
                                         onSetRangeTab(IndRangeTab.MONTH)
                                     }
+                                    IndSegmentChip(s.yearlyHisabButton, state.indRangeTab == IndRangeTab.YEARLY) {
+                                        onSetRangeTab(IndRangeTab.YEARLY)
+                                    }
                                 }
                             }
                         }
@@ -277,7 +312,18 @@ fun IndividualReportScreen(
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (state.indViewTab == IndViewTab.T_LEDGER) {
+                    if (isYearly) {
+                        item(key = "ind_yearly_breakdown") {
+                            IndividualYearlyBreakdownCard(
+                                year = selectedYear,
+                                entriesForYear = entries,
+                                strings = s,
+                                onPrevYear = { selectedYear -= 1 },
+                                onNextYear = { selectedYear += 1 },
+                                onExport = { fmt -> onExportIndividualYearly(selectedYear, fmt) },
+                            )
+                        }
+                    } else if (state.indViewTab == IndViewTab.T_LEDGER) {
                         val incs = entries.filter { it.type == "income" }
                         val exps = entries.filter { it.type == "expense" }
                         if (isWide) {
@@ -496,7 +542,211 @@ private fun IndSegmentChip(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 color = if (selected) SlateTextPrimary else SlateTextSecondary,
+                maxLines = 1,
+                softWrap = false,
             )
+        }
+    }
+}
+
+@Composable
+private fun IndividualYearlyBreakdownCard(
+    year: Int,
+    entriesForYear: List<LedgerEntry>,
+    strings: KhataStrings,
+    onPrevYear: () -> Unit,
+    onNextYear: () -> Unit,
+    onExport: (ExportFormat) -> Unit,
+) {
+    val yearLabel = DateUtil.formatYear(year, strings.langCode)
+    val monthsData = remember(year, entriesForYear) {
+        (1..12).map { m ->
+            val ym = String.format(Locale.US, "%04d-%02d", year, m)
+            val list = entriesForYear.filter { it.date.startsWith(ym) }
+            val inc = list.filter { it.type == "income" }.sumOf { it.amount }
+            val exp = list.filter { it.type == "expense" }.sumOf { it.amount }
+            Triple(ym, list.size, inc to exp)
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Clean light-theme Year switcher + direct Yearly Export chips
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color.White,
+            border = BorderStroke(1.dp, SlateBorder),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onPrevYear,
+                        modifier = Modifier.testTag("ind_yearly_prev_year"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = "Previous year",
+                            tint = RoyalNavy,
+                        )
+                    }
+                    Text(
+                        text = "${strings.yearlyHisabTitle} $yearLabel",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = RoyalNavy,
+                        maxLines = 1,
+                    )
+                    IconButton(
+                        onClick = onNextYear,
+                        modifier = Modifier.testTag("ind_yearly_next_year"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Next year",
+                            tint = RoyalNavy,
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IndExportChip("Excel", EmeraldPrimary) { onExport(ExportFormat.EXCEL) }
+                    IndExportChip("PDF", RosePrimary) { onExport(ExportFormat.PDF) }
+                    IndExportChip("JPG", BluePrimary) { onExport(ExportFormat.JPG) }
+                }
+            }
+        }
+
+        // Sequential January → December month-by-month breakdown (light theme, zero black padding)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color.White,
+            border = BorderStroke(1.dp, SlateBorder),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(SlateSurfaceAlt)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = strings.colMonth,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = SlateTextSecondary,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1.25f),
+                    )
+                    Text(
+                        text = strings.typeIncomeTag,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = EmeraldDark,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        modifier = Modifier.weight(0.9f),
+                    )
+                    Text(
+                        text = strings.typeExpenseTag,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = RoseDark,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        modifier = Modifier.weight(0.9f),
+                    )
+                    Text(
+                        text = strings.balance,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = BluePrimary,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        modifier = Modifier.weight(0.95f),
+                    )
+                }
+                HorizontalDivider(color = SlateBorder)
+
+                monthsData.forEachIndexed { idx, (ym, count, totals) ->
+                    val inc = totals.first
+                    val exp = totals.second
+                    val bal = inc - exp
+                    val monthYearLabel = DateUtil.formatMonthDisplay(ym, strings.langCode, full = true)
+                    val countLabel = if (strings.langCode == "en") {
+                        "$count ${strings.entriesCountSuffix}"
+                    } else {
+                        "${DateUtil.toBengaliDigits(count.toString())} ${strings.entriesCountSuffix}"
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(if (idx % 2 == 0) Color.White else SlateSurfaceAlt)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("ind_yearly_month_row_$ym"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1.25f)) {
+                            Text(
+                                text = monthYearLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (count > 0) RoyalNavy else SlateTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = countLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SlateTextMuted,
+                                maxLines = 1,
+                            )
+                        }
+                        Text(
+                            text = MoneyUtil.formatMoney(inc),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (inc > 0) FontWeight.Bold else FontWeight.Normal,
+                            color = if (inc > 0) EmeraldPrimary else SlateTextMuted,
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                            modifier = Modifier.weight(0.9f),
+                        )
+                        Text(
+                            text = MoneyUtil.formatMoney(exp),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (exp > 0) FontWeight.Bold else FontWeight.Normal,
+                            color = if (exp > 0) RosePrimary else SlateTextMuted,
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                            modifier = Modifier.weight(0.9f),
+                        )
+                        Text(
+                            text = MoneyUtil.formatMoney(bal),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (count > 0) FontWeight.ExtraBold else FontWeight.Normal,
+                            color = when {
+                                count == 0 -> SlateTextMuted
+                                bal < 0 -> RoseDark
+                                else -> BluePrimary
+                            },
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                            modifier = Modifier.weight(0.95f),
+                        )
+                    }
+                    if (idx < monthsData.lastIndex) {
+                        HorizontalDivider(color = SlateBorder.copy(alpha = 0.7f))
+                    }
+                }
+            }
         }
     }
 }

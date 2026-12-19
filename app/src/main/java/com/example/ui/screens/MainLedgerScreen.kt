@@ -713,16 +713,18 @@ private fun EntryInputCard(
                         .testTag("type_income_button"),
                     shape = RoundedCornerShape(12.dp),
                     color = if (isInc) EmeraldPrimary else EmeraldSurface,
-                    border = BorderStroke(2.dp, if (isInc) EmeraldPrimary else EmeraldBorder),
+                    border = BorderStroke(1.5.dp, if (isInc) EmeraldPrimary else EmeraldBorder),
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
                         Text(
                             text = strings.incomeButton,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.ExtraBold,
                             color = if (isInc) Color.White else EmeraldDark,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }
@@ -736,16 +738,18 @@ private fun EntryInputCard(
                         .testTag("type_expense_button"),
                     shape = RoundedCornerShape(12.dp),
                     color = if (!isInc) RosePrimary else RoseSurface,
-                    border = BorderStroke(2.dp, if (!isInc) RosePrimary else RoseBorder),
+                    border = BorderStroke(1.5.dp, if (!isInc) RosePrimary else RoseBorder),
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
                         Text(
                             text = strings.expenseButton,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.ExtraBold,
                             color = if (!isInc) Color.White else RoseDark,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }
@@ -763,6 +767,8 @@ private fun EntryInputCard(
                         text = strings.saveButton,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -828,7 +834,10 @@ private fun SummaryStatCard(
         border = BorderStroke(1.dp, borderColor),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 9.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
@@ -837,15 +846,19 @@ private fun SummaryStatCard(
                 color = labelColor,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.ExtraBold,
                 color = valueColor,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
         }
     }
@@ -884,7 +897,7 @@ private fun FilterAndExportBar(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Filter pills
+                // Filter pills (blending Yearly seamlessly with the light theme)
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = SlateBackground,
@@ -905,19 +918,19 @@ private fun FilterAndExportBar(
                             selected = filterMode == MainFilterMode.MONTH,
                             onClick = { onSetFilterMode(MainFilterMode.MONTH) },
                         )
+                        FilterTabChip(
+                            label = strings.yearlyHisabButton,
+                            selected = false,
+                            onClick = onOpenYearlyHisab,
+                            testTag = "open_yearly_hisab_button",
+                        )
                     }
                 }
 
                 Spacer(Modifier.width(8.dp))
 
-                // Yearly Hisab + Export buttons
+                // Export buttons
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ExportChipButton(
-                        label = strings.yearlyHisabButton,
-                        bgColor = RoyalNavy,
-                        onClick = onOpenYearlyHisab,
-                        testTag = "open_yearly_hisab_button",
-                    )
                     ExportChipButton(
                         label = "Excel",
                         bgColor = EmeraldPrimary,
@@ -1017,13 +1030,15 @@ private fun FilterTabChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    testTag: String? = null,
 ) {
+    val baseModifier = Modifier
+        .minimumInteractiveComponentSize()
+        .height(36.dp)
+        .clip(RoundedCornerShape(8.dp))
+        .clickable(onClick = onClick)
     Surface(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .height(36.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
+        modifier = if (testTag != null) baseModifier.testTag(testTag) else baseModifier,
         shape = RoundedCornerShape(8.dp),
         color = if (selected) Color.White else Color.Transparent,
         shadowElevation = if (selected) 1.dp else 0.dp,
@@ -1033,6 +1048,8 @@ private fun FilterTabChip(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 color = if (selected) SlateTextPrimary else SlateTextSecondary,
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }

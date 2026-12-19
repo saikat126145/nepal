@@ -34,7 +34,7 @@ import kotlinx.coroutines.launch
 
 enum class MainFilterMode { ALL, DAY, MONTH }
 enum class IndViewTab { ALL, INCOME, EXPENSE, T_LEDGER }
-enum class IndRangeTab { ALL, TODAY, MONTH }
+enum class IndRangeTab { ALL, TODAY, MONTH, YEARLY }
 enum class ExportScopeMode { DAY, MONTH }
 
 sealed interface KhataUiEvent {
@@ -91,7 +91,7 @@ data class KhataUiState(
             return entries.filter { entry ->
                 if (entry.name != target) return@filter false
                 when (indRangeTab) {
-                    IndRangeTab.ALL -> true
+                    IndRangeTab.ALL, IndRangeTab.YEARLY -> true
                     IndRangeTab.TODAY -> entry.date == today
                     IndRangeTab.MONTH -> entry.date.startsWith(month)
                 }
@@ -530,6 +530,21 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
         val title = "$person — ${strings().personalLedgerSubtitle}"
         val safeName = person.replace(Regex("[^a-zA-Z0-9_\\-\\u0980-\\u09FF]"), "_")
         val baseFile = "${safeName}_Report"
+        runReportExport(entries, format, title, baseFile)
+    }
+
+    fun exportIndividualYearlyReport(year: Int, format: ExportFormat) {
+        val person = uiState.value.individualName ?: return
+        val prefix = "$year-"
+        val entries = uiState.value.entries.filter { it.name == person && it.date.startsWith(prefix) }
+        if (entries.isEmpty()) {
+            _events.tryEmit(KhataUiEvent.Toast(strings().toastNoDataForExport, isError = true))
+            return
+        }
+        val yearLabel = DateUtil.formatYear(year, strings().langCode)
+        val title = "$person — ${strings().yearlyHisabTitle} $yearLabel"
+        val safeName = person.replace(Regex("[^a-zA-Z0-9_\\-\\u0980-\\u09FF]"), "_")
+        val baseFile = "${safeName}_Yearly_$year"
         runReportExport(entries, format, title, baseFile)
     }
 

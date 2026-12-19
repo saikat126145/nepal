@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.export.ExportFormat
 import com.example.ui.theme.AmberGold
+import com.example.ui.theme.BlueBorder
 import com.example.ui.theme.BluePrimary
 import com.example.ui.theme.BlueSurface
 import com.example.ui.theme.EmeraldDark
@@ -276,7 +277,7 @@ fun YearlyHisabScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(RoyalNavy)
+                                        .background(SlateSurfaceAlt)
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -284,34 +285,39 @@ fun YearlyHisabScreen(
                                         text = s.colMonth,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = AmberGold,
+                                        color = SlateTextSecondary,
+                                        maxLines = 1,
                                         modifier = Modifier.weight(1.25f),
                                     )
                                     Text(
                                         text = s.typeIncomeTag,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFFA7F3D0),
+                                        color = EmeraldDark,
                                         textAlign = TextAlign.End,
+                                        maxLines = 1,
                                         modifier = Modifier.weight(0.9f),
                                     )
                                     Text(
                                         text = s.typeExpenseTag,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFFFECDD3),
+                                        color = RoseDark,
                                         textAlign = TextAlign.End,
+                                        maxLines = 1,
                                         modifier = Modifier.weight(0.9f),
                                     )
                                     Text(
                                         text = s.balance,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFFBFDBFE),
+                                        color = BluePrimary,
                                         textAlign = TextAlign.End,
+                                        maxLines = 1,
                                         modifier = Modifier.weight(0.95f),
                                     )
                                 }
+                                HorizontalDivider(color = SlateBorder)
 
                                 monthSummaries.forEachIndexed { idx, ms ->
                                     val monthYearLabel = DateUtil.formatMonthDisplay(
@@ -439,14 +445,15 @@ private fun YearOverviewCard(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = RoyalNavy,
+                        color = BlueSurface,
+                        border = BorderStroke(1.dp, BlueBorder),
                         modifier = Modifier.size(44.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.CalendarMonth,
                                 contentDescription = null,
-                                tint = AmberGold,
+                                tint = BluePrimary,
                                 modifier = Modifier.size(22.dp),
                             )
                         }

@@ -256,6 +256,7 @@ class MainActivity : FragmentActivity() {
                                 onSetViewTab = khataViewModel::setIndViewTab,
                                 onSetRangeTab = khataViewModel::setIndRangeTab,
                                 onExportIndividual = khataViewModel::exportIndividualReport,
+                                onExportIndividualYearly = khataViewModel::exportIndividualYearlyReport,
                                 onUpdateEntry = khataViewModel::updateEntry,
                                 onDeleteEntry = khataViewModel::deleteEntry,
                             )
