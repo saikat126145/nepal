@@ -111,4 +111,13 @@ class LedgerRepository(
 
     suspend fun verifyPin(pin: String): Boolean =
         settingsPreferences.verifyPin(pin)
+
+    suspend fun setFingerprintEnabled(enabled: Boolean) =
+        settingsPreferences.setFingerprintEnabled(enabled)
+
+    suspend fun setRecoverySecret(question: String, answer: String) =
+        settingsPreferences.setRecoverySecret(question, answer)
+
+    suspend fun verifyRecoverySecret(answer: String): Boolean =
+        settingsPreferences.verifyRecoverySecret(answer)
 }

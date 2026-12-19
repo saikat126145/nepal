@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -14,9 +13,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,14 +25,21 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,7 +49,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -73,46 +81,88 @@ import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateSurfaceAlt
 import com.example.ui.theme.SlateTextPrimary
 import com.example.ui.theme.SlateTextSecondary
-import com.example.util.I18n
 import com.example.util.KhataStrings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * Full-screen Bengali 4-digit PIN unlock screen shown when App Lock is active.
+ * RailOne-inspired login screen featuring:
+ * - Prominent app logo and title at the top
+ * - Greeting + 6 separate square mPIN input boxes
+ * - Side-by-side "Forgot Password?" and "Reset mPIN?" buttons
+ * - Divider ("Or login using biometric")
+ * - ONLY the Fingerprint icon (NO Face Lock) alongside a rounded "Login" button
+ * - Compact on-screen numeric keypad
  */
 @Composable
 fun PinLockScreen(
+    strings: KhataStrings,
     errorMessage: String?,
+    fingerprintEnabled: Boolean,
+    signedInEmail: String,
+    hasRecoverySet: Boolean,
+    recoveryQuestion: String,
+    isResettingPinAfterRecovery: Boolean,
     onClearError: () -> Unit,
     onSubmitPin: (String) -> Unit,
+    onFingerprintClick: () -> Unit,
+    onVerifyViaGoogle: () -> Unit,
+    onVerifyRecoveryAnswer: suspend (String) -> Boolean,
+    onRecoveryVerified: () -> Unit,
+    onCompleteRecoveryPinReset: (String) -> Unit,
+    onCancelRecoveryPinReset: () -> Unit,
     onBackMinimize: () -> Unit,
 ) {
     BackHandler(onBack = onBackMinimize)
 
-    val bn = I18n.bn
     var enteredPin by remember { mutableStateOf("") }
-    var shakeTrigger by remember { mutableIntStateOf(0) }
+    var localHint by remember { mutableStateOf<String?>(null) }
+    var showRecoveryDialog by remember { mutableStateOf(false) }
     val shakeOffset = remember { Animatable(0f) }
+
+    val activeError = errorMessage ?: localHint
 
     LaunchedEffect(errorMessage) {
         if (!errorMessage.isNullOrBlank()) {
             enteredPin = ""
-            shakeTrigger++
             shakeOffset.snapTo(0f)
-            val pattern = listOf(-18f, 18f, -14f, 14f, -8f, 8f, 0f)
+            val pattern = listOf(-16f, 16f, -12f, 12f, -6f, 6f, 0f)
             for (target in pattern) {
-                shakeOffset.animateTo(target, animationSpec = tween(durationMillis = 42))
+                shakeOffset.animateTo(target, animationSpec = tween(durationMillis = 40))
             }
         }
     }
 
     LaunchedEffect(enteredPin) {
         if (enteredPin.length == 6) {
-            delay(80L)
+            delay(100L)
+            localHint = null
             onSubmitPin(enteredPin)
         }
+    }
+
+    if (showRecoveryDialog) {
+        ForgotPasswordRecoveryDialog(
+            strings = strings,
+            signedInEmail = signedInEmail,
+            hasRecoverySet = hasRecoverySet,
+            recoveryQuestion = recoveryQuestion,
+            onVerifyViaGoogle = onVerifyViaGoogle,
+            onVerifyRecoveryAnswer = onVerifyRecoveryAnswer,
+            onRecoveryVerified = onRecoveryVerified,
+            onDismiss = { showRecoveryDialog = false },
+        )
+    }
+
+    if (isResettingPinAfterRecovery) {
+        PinSetupDialog(
+            mode = PinSetupMode.SET_NEW,
+            strings = strings,
+            onVerifyCurrentPin = { true },
+            onPinConfirmed = onCompleteRecoveryPinReset,
+            onDismiss = onCancelRecoveryPinReset,
+        )
     }
 
     Box(
@@ -123,88 +173,77 @@ fun PinLockScreen(
                     colors = listOf(RoyalNavy, DeepNavy, Color(0xFF0A192F))
                 )
             )
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 24.dp, vertical = 20.dp),
+            .windowInsetsPadding(WindowInsets.safeDrawing),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 380.dp),
+                .widthIn(max = 420.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Logo + lock badge
-            Box(contentAlignment = Alignment.BottomEnd) {
-                Surface(
-                    shape = CircleShape,
-                    color = NavyLight,
-                    border = BorderStroke(2.dp, AmberGold.copy(alpha = 0.7f)),
-                    shadowElevation = 8.dp,
-                    modifier = Modifier.size(84.dp),
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.logo),
-                        contentDescription = bn.appTitle,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape),
-                    )
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = AmberGold,
-                    border = BorderStroke(2.dp, RoyalNavy),
-                    modifier = Modifier.size(30.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = bn.pinUnlockTitle,
-                            tint = RoyalNavy,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
+            // Top Branding: Prominent Logo + App Name
+            Surface(
+                shape = CircleShape,
+                color = NavyLight,
+                border = BorderStroke(2.5.dp, AmberGold.copy(alpha = 0.85f)),
+                shadowElevation = 8.dp,
+                modifier = Modifier.size(72.dp),
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.logo),
+                    contentDescription = strings.appTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape),
+                )
             }
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = bn.appTitle,
+                    text = strings.appTitle,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.ExtraBold,
                     color = AmberGold,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = bn.pinUnlockSubtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.85f),
+                    text = strings.pinUnlockTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = strings.pinUnlockSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.78f),
                     textAlign = TextAlign.Center,
                 )
             }
 
-            Spacer(Modifier.height(4.dp))
-
-            // 4-dot PIN indicator
-            PinDotsRow(
+            // 6 Separate Square mPIN Input Boxes
+            MpinSquareBoxesRow(
                 filledCount = enteredPin.length,
-                isError = !errorMessage.isNullOrBlank(),
+                isError = !activeError.isNullOrBlank(),
                 darkTheme = true,
                 modifier = Modifier.offset { IntOffset(shakeOffset.value.roundToInt(), 0) },
             )
 
             Box(
-                modifier = Modifier.height(24.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 20.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                androidx.compose.animation.AnimatedVisibility(visible = !errorMessage.isNullOrBlank()) {
+                androidx.compose.animation.AnimatedVisibility(visible = !activeError.isNullOrBlank()) {
                     Text(
-                        text = errorMessage.orEmpty(),
+                        text = activeError.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFFDA4AF),
@@ -214,25 +253,157 @@ fun PinLockScreen(
                 }
             }
 
-            // Simple Numeric Keypad
+            // Two buttons side-by-side: Forgot Password? | Reset mPIN?
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = { showRecoveryDialog = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("forgot_password_button"),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = strings.forgotPasswordButton,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = AmberGold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(18.dp)
+                        .background(Color.White.copy(alpha = 0.25f))
+                )
+                TextButton(
+                    onClick = { showRecoveryDialog = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("reset_mpin_button"),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = strings.resetMpinButton,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White.copy(alpha = 0.92f),
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // Divider line: "Or login using biometric"
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                HorizontalDivider(
+                    modifier = Modifier.weight(1f),
+                    color = Color.White.copy(alpha = 0.25f),
+                )
+                Text(
+                    text = strings.biometricDivider,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.78f),
+                    textAlign = TextAlign.Center,
+                )
+                HorizontalDivider(
+                    modifier = Modifier.weight(1f),
+                    color = Color.White.copy(alpha = 0.25f),
+                )
+            }
+
+            // ONLY Fingerprint icon (NO Face Lock) + rounded Login button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            ) {
+                if (fingerprintEnabled) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.14f),
+                        border = BorderStroke(1.5.dp, AmberGold.copy(alpha = 0.8f)),
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onFingerprintClick)
+                            .testTag("fingerprint_login_button"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Fingerprint,
+                                contentDescription = strings.fingerprintPromptTitle,
+                                tint = AmberGold,
+                                modifier = Modifier.size(32.dp),
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        if (enteredPin.length == 6) {
+                            localHint = null
+                            onSubmitPin(enteredPin)
+                        } else {
+                            localHint = strings.toastPinIncomplete
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp)
+                        .testTag("login_submit_button"),
+                    shape = RoundedCornerShape(26.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AmberGold,
+                        contentColor = RoyalNavy,
+                    ),
+                ) {
+                    Text(
+                        text = strings.loginButton,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(2.dp))
+
+            // Compact Numeric Keypad
             NumericPinKeypad(
-                clearLabel = bn.pinClearKey,
+                clearLabel = strings.pinClearKey,
                 darkTheme = true,
-                keySize = 72.dp,
+                keySize = 62.dp,
                 onDigit = { digit ->
                     if (enteredPin.length < 6) {
                         onClearError()
+                        localHint = null
                         enteredPin += digit
                     }
                 },
                 onBackspace = {
                     if (enteredPin.isNotEmpty()) {
                         onClearError()
+                        localHint = null
                         enteredPin = enteredPin.dropLast(1)
                     }
                 },
                 onClearAll = {
                     onClearError()
+                    localHint = null
                     enteredPin = ""
                 },
             )
@@ -324,7 +495,7 @@ fun PinSetupDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .widthIn(max = 380.dp),
+                .widthIn(max = 390.dp),
             shape = RoundedCornerShape(24.dp),
             color = Color.White,
             shadowElevation = 12.dp,
@@ -332,9 +503,9 @@ fun PinSetupDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -378,7 +549,7 @@ fun PinSetupDialog(
                     textAlign = TextAlign.Center,
                 )
 
-                PinDotsRow(
+                MpinSquareBoxesRow(
                     filledCount = enteredPin.length,
                     isError = !errorMsg.isNullOrBlank(),
                     darkTheme = false,
@@ -402,7 +573,7 @@ fun PinSetupDialog(
                 NumericPinKeypad(
                     clearLabel = strings.pinClearKey,
                     darkTheme = false,
-                    keySize = 60.dp,
+                    keySize = 58.dp,
                     onDigit = { digit ->
                         if (enteredPin.length < 6) {
                             errorMsg = null
@@ -432,8 +603,11 @@ fun PinSetupDialog(
     }
 }
 
+/**
+ * 6 separate square input boxes for entering the 6-digit mPIN.
+ */
 @Composable
-private fun PinDotsRow(
+private fun MpinSquareBoxesRow(
     filledCount: Int,
     isError: Boolean,
     darkTheme: Boolean,
@@ -441,38 +615,55 @@ private fun PinDotsRow(
 ) {
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         for (i in 0 until 6) {
             val isFilled = i < filledCount
+            val isCurrent = i == filledCount && filledCount < 6
             val scale by animateFloatAsState(
-                targetValue = if (isFilled) 1.18f else 1.0f,
+                targetValue = if (isFilled) 1.05f else 1.0f,
                 animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-                label = "pin_dot_scale_$i",
+                label = "mpin_box_scale_$i",
             )
-            val fillColor = when {
-                isError -> RosePrimary
-                isFilled && darkTheme -> AmberGold
-                isFilled && !darkTheme -> RoyalNavy
-                darkTheme -> Color.White.copy(alpha = 0.14f)
+            val bgColor = when {
+                isError && darkTheme -> RosePrimary.copy(alpha = 0.22f)
+                isError -> RosePrimary.copy(alpha = 0.12f)
+                isFilled && darkTheme -> AmberGold.copy(alpha = 0.18f)
+                isFilled -> RoyalNavy.copy(alpha = 0.08f)
+                darkTheme -> Color.White.copy(alpha = 0.08f)
                 else -> SlateSurfaceAlt
             }
             val borderColor = when {
                 isError -> RosePrimary
+                isCurrent && darkTheme -> AmberGold
                 isFilled && darkTheme -> AmberGold
-                isFilled && !darkTheme -> RoyalNavy
-                darkTheme -> Color.White.copy(alpha = 0.45f)
+                isCurrent || isFilled -> RoyalNavy
+                darkTheme -> Color.White.copy(alpha = 0.35f)
                 else -> SlateBorder
             }
+            val borderWidth = if (isCurrent || isError) 2.dp else 1.5.dp
+
             Surface(
-                shape = CircleShape,
-                color = fillColor,
-                border = BorderStroke(2.dp, borderColor),
+                shape = RoundedCornerShape(12.dp),
+                color = bgColor,
+                border = BorderStroke(borderWidth, borderColor),
                 modifier = Modifier
-                    .size(17.dp)
-                    .scale(scale),
-            ) {}
+                    .size(46.dp)
+                    .scale(scale)
+                    .testTag("mpin_box_$i"),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (isFilled) {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(if (darkTheme) AmberGold else RoyalNavy)
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -494,7 +685,7 @@ private fun NumericPinKeypad(
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         for (row in rows) {
             Row(
@@ -579,7 +770,7 @@ private fun PinDigitKey(
         Box(contentAlignment = Alignment.Center) {
             Text(
                 text = label,
-                fontSize = 24.sp,
+                fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (darkTheme) Color.White else RoyalNavy,
             )

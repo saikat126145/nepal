@@ -101,14 +101,25 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      -- name: Prepare debug keystore
+      - name: Prepare fixed debug keystore
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-          elif [ ! -f debug.keystore ]; then
-            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          if [ ! -f debug.keystore.base64 ]; then
+            echo "ERROR: Permanent debug.keystore.base64 is missing! Refusing to generate a random keystore."
+            exit 1
           fi
+          base64 -d debug.keystore.base64 > debug.keystore
+          ACTUAL_SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep "SHA1:" | awk '{print $2}')
+          EXPECTED_SHA1="6E:6A:5C:76:6B:76:EF:24:36:CB:8E:D1:79:2D:33:2F:74:22:9F:FD"
+          echo "Debug Keystore SHA-1: $ACTUAL_SHA1"
+          if [ "$ACTUAL_SHA1" != "$EXPECTED_SHA1" ]; then
+            echo "ERROR: SHA-1 mismatch! Expected $EXPECTED_SHA1, got $ACTUAL_SHA1"
+            exit 1
+          fi
+
+      - name: Print debug keystore SHA-1
+        run: |
           keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey
+
       - name: Make gradlew executable
         run: chmod +x gradlew
 

@@ -123,6 +123,7 @@ fun MainLedgerScreen(
     onSetFilterMonth: (String) -> Unit,
     onSetSearchQuery: (String) -> Unit,
     onOpenIndividual: (String) -> Unit,
+    onOpenYearlyHisab: () -> Unit,
     onExportMain: (ExportFormat, ExportScopeMode, String) -> Unit,
 ) {
     val s = state.strings
@@ -160,6 +161,7 @@ fun MainLedgerScreen(
     if (showFilterMonthPicker) {
         MonthYearPickerDialog(
             initialYearMonth = state.mainFilterMonth,
+            langCode = s.langCode,
             onDismiss = { showFilterMonthPicker = false },
             onConfirmYearMonth = onSetFilterMonth,
         )
@@ -299,6 +301,7 @@ fun MainLedgerScreen(
                         onClickDate = { showFilterDatePicker = true },
                         onClickMonth = { showFilterMonthPicker = true },
                         onSearchChange = onSetSearchQuery,
+                        onOpenYearlyHisab = onOpenYearlyHisab,
                         onClickExport = { fmt -> pendingExportFormat = fmt },
                     )
                 }
@@ -644,7 +647,7 @@ private fun EntryInputCard(
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
-                            text = DateUtil.formatDateDisplay(dateIso),
+                            text = DateUtil.formatDateDisplay(dateIso, strings.langCode),
                             style = MaterialTheme.typography.labelLarge,
                             color = SlateTextPrimary,
                             maxLines = 1,
@@ -859,6 +862,7 @@ private fun FilterAndExportBar(
     onClickDate: () -> Unit,
     onClickMonth: () -> Unit,
     onSearchChange: (String) -> Unit,
+    onOpenYearlyHisab: () -> Unit,
     onClickExport: (ExportFormat) -> Unit,
 ) {
     Surface(
@@ -906,8 +910,14 @@ private fun FilterAndExportBar(
 
                 Spacer(Modifier.width(8.dp))
 
-                // Export buttons
+                // Yearly Hisab + Export buttons
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ExportChipButton(
+                        label = strings.yearlyHisabButton,
+                        bgColor = RoyalNavy,
+                        onClick = onOpenYearlyHisab,
+                        testTag = "open_yearly_hisab_button",
+                    )
                     ExportChipButton(
                         label = "Excel",
                         bgColor = EmeraldPrimary,
@@ -946,7 +956,7 @@ private fun FilterAndExportBar(
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
                             Text(
-                                text = DateUtil.formatDateDisplay(filterDate),
+                                text = DateUtil.formatDateDisplay(filterDate, strings.langCode),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = RoyalNavy,
                             )
@@ -964,7 +974,7 @@ private fun FilterAndExportBar(
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
                             Text(
-                                text = DateUtil.formatMonthDisplay(filterMonth),
+                                text = DateUtil.formatMonthDisplay(filterMonth, strings.langCode, full = true),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = RoyalNavy,
                             )
@@ -1168,7 +1178,7 @@ private fun LedgerColumnSection(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = DateUtil.formatDateDisplay(entry.date),
+                            text = DateUtil.formatDateDisplay(entry.date, strings.langCode),
                             style = MaterialTheme.typography.labelSmall,
                             color = SlateTextMuted,
                         )

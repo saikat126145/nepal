@@ -34,9 +34,11 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -100,8 +102,10 @@ fun SettingsScreen(
     onPickJsonRestoreFile: () -> Unit,
     onClearAllData: () -> Unit,
     onTogglePinLock: (Boolean) -> Unit,
+    onToggleFingerprint: (Boolean) -> Unit,
     onSavePin: (String, Boolean) -> Unit,
     onVerifyCurrentPin: suspend (String) -> Boolean,
+    onSaveRecoverySecret: (question: String, answer: String) -> Unit,
 ) {
     BackHandler(onBack = onClose)
 
@@ -112,6 +116,7 @@ fun SettingsScreen(
 
     var showClearConfirm by remember { mutableStateOf(false) }
     var pinSetupMode by remember { mutableStateOf<PinSetupMode?>(null) }
+    var showRecoverySetup by remember { mutableStateOf(false) }
 
     pinSetupMode?.let { mode ->
         PinSetupDialog(
@@ -123,6 +128,16 @@ fun SettingsScreen(
                 pinSetupMode = null
             },
             onDismiss = { pinSetupMode = null },
+        )
+    }
+
+    if (showRecoverySetup) {
+        RecoverySetupDialog(
+            strings = s,
+            currentQuestion = settings.recoveryQuestion,
+            hasRecoverySet = settings.hasRecoverySet,
+            onSave = onSaveRecoverySecret,
+            onDismiss = { showRecoverySetup = false },
         )
     }
 
@@ -556,6 +571,83 @@ fun SettingsScreen(
                                     textAlign = TextAlign.Center,
                                 )
                             }
+
+                            // Fingerprint Unlock Toggle (NO Face Lock)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Fingerprint,
+                                        contentDescription = s.fingerprintToggleLabel,
+                                        tint = RoyalNavy,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                    Column {
+                                        Text(
+                                            text = s.fingerprintToggleLabel,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = SlateTextPrimary,
+                                        )
+                                        Text(
+                                            text = s.fingerprintToggleDesc,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SlateTextSecondary,
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = settings.fingerprintEnabled,
+                                    onCheckedChange = onToggleFingerprint,
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = EmeraldPrimary,
+                                    ),
+                                    modifier = Modifier.testTag("fingerprint_unlock_switch"),
+                                )
+                            }
+
+                            // Recovery Code / Security Question Setup
+                            OutlinedButton(
+                                onClick = { showRecoverySetup = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("setup_recovery_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (settings.hasRecoverySet) EmeraldBorder else SlateBorder,
+                                ),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Security,
+                                    contentDescription = null,
+                                    tint = if (settings.hasRecoverySet) EmeraldDark else RoyalNavy,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = s.recoverySetupButton,
+                                    color = if (settings.hasRecoverySet) EmeraldDark else RoyalNavy,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                            Text(
+                                text = if (settings.hasRecoverySet) s.recoverySavedBadge else s.recoveryNotSetBadge,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (settings.hasRecoverySet) EmeraldDark else SlateTextSecondary,
+                            )
                         }
                     }
                 }

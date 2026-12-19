@@ -7,7 +7,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
@@ -26,6 +25,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -132,7 +132,7 @@ object ReportExporter {
         val cellTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0F172A")
             this.typeface = typeface
-            textSize = 9.5f
+            textSize = 9f
         }
         val borderPaint = Paint().apply {
             color = Color.parseColor("#CBD5E1")
@@ -162,7 +162,7 @@ object ReportExporter {
                 subtitlePaint
             )
 
-            var y = margin + 70f
+            val y = margin + 70f
             val gap = 8f
             val cardW = (contentWidth - gap * 2) / 3f
             val cards = listOf(
@@ -187,17 +187,17 @@ object ReportExporter {
 
         val colWidths = if (hasNote) {
             floatArrayOf(
+                contentWidth * 0.22f,
+                contentWidth * 0.22f,
+                contentWidth * 0.12f,
+                contentWidth * 0.19f,
                 contentWidth * 0.25f,
-                contentWidth * 0.17f,
-                contentWidth * 0.14f,
-                contentWidth * 0.20f,
-                contentWidth * 0.24f,
             )
         } else {
             floatArrayOf(
-                contentWidth * 0.36f,
-                contentWidth * 0.22f,
-                contentWidth * 0.18f,
+                contentWidth * 0.32f,
+                contentWidth * 0.28f,
+                contentWidth * 0.16f,
                 contentWidth * 0.24f,
             )
         }
@@ -242,21 +242,11 @@ object ReportExporter {
                 canvas.drawRect(margin, y, pageWidth - margin, y + rowHeight, altRowPaint)
             }
             val typeLabel = if (entry.type == "income") strings.typeIncomeTag else strings.typeExpenseTag
+            val dateText = DateUtil.formatDateDisplay(entry.date, strings.langCode)
             val values = if (hasNote) {
-                listOf(
-                    entry.name,
-                    DateUtil.formatDateDisplay(entry.date),
-                    typeLabel,
-                    MoneyUtil.formatMoney(entry.amount),
-                    entry.note
-                )
+                listOf(entry.name, dateText, typeLabel, MoneyUtil.formatMoney(entry.amount), entry.note)
             } else {
-                listOf(
-                    entry.name,
-                    DateUtil.formatDateDisplay(entry.date),
-                    typeLabel,
-                    MoneyUtil.formatMoney(entry.amount)
-                )
+                listOf(entry.name, dateText, typeLabel, MoneyUtil.formatMoney(entry.amount))
             }
 
             var x = margin
@@ -267,7 +257,7 @@ object ReportExporter {
                     else -> Color.parseColor("#0F172A")
                 }
                 cellTextPaint.typeface = if (colIdx == 3) boldTypeface else typeface
-                val clipped = TextUtils.ellipsize(text, cellTextPaint, w - 12f, TextUtils.TruncateAt.END).toString()
+                val clipped = TextUtils.ellipsize(text, cellTextPaint, w - 10f, TextUtils.TruncateAt.END).toString()
                 if (colIdx == 3) {
                     val tw = cellTextPaint.measureText(clipped)
                     canvas.drawText(clipped, x + w - tw - 6f, y + 13.5f, cellTextPaint)
@@ -329,7 +319,6 @@ object ReportExporter {
             textSize = 18f
         }
 
-        // Top Navy Banner with logo.png
         val bannerRect = RectF(margin, margin, width - margin, margin + 124f)
         canvas.drawRoundRect(bannerRect, 18f, 18f, navyPaint)
 
@@ -344,7 +333,6 @@ object ReportExporter {
         canvas.drawText(clippedTitle, textX, margin + 56f, titlePaint)
         canvas.drawText("${strings.appTitle} • ${strings.appSubtitle}", textX, margin + 90f, subtitlePaint)
 
-        // Summary 3 cards
         var y = margin + 144f
         val gap = 16f
         val cardW = (contentWidth - gap * 2) / 3f
@@ -384,22 +372,21 @@ object ReportExporter {
 
         val colWidths = if (hasNote) {
             floatArrayOf(
-                contentWidth * 0.25f,
-                contentWidth * 0.17f,
-                contentWidth * 0.14f,
-                contentWidth * 0.20f,
+                contentWidth * 0.22f,
+                contentWidth * 0.23f,
+                contentWidth * 0.12f,
+                contentWidth * 0.19f,
                 contentWidth * 0.24f,
             )
         } else {
             floatArrayOf(
-                contentWidth * 0.36f,
-                contentWidth * 0.22f,
-                contentWidth * 0.18f,
+                contentWidth * 0.32f,
+                contentWidth * 0.28f,
+                contentWidth * 0.16f,
                 contentWidth * 0.24f,
             )
         }
 
-        // Table Header
         val thTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             this.typeface = boldTypeface
@@ -432,7 +419,7 @@ object ReportExporter {
         val rowAltPaint = Paint().apply { color = Color.parseColor("#F8FAFC") }
         val cellPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             this.typeface = typeface
-            textSize = 19f
+            textSize = 18f
         }
 
         entries.forEachIndexed { idx, entry ->
@@ -440,10 +427,11 @@ object ReportExporter {
                 canvas.drawRect(margin, y, width - margin, y + rowHeight, rowAltPaint)
             }
             val typeLabel = if (entry.type == "income") strings.typeIncomeTag else strings.typeExpenseTag
+            val dateText = DateUtil.formatDateDisplay(entry.date, strings.langCode)
             val vals = if (hasNote) {
-                listOf(entry.name, DateUtil.formatDateDisplay(entry.date), typeLabel, MoneyUtil.formatMoney(entry.amount), entry.note)
+                listOf(entry.name, dateText, typeLabel, MoneyUtil.formatMoney(entry.amount), entry.note)
             } else {
-                listOf(entry.name, DateUtil.formatDateDisplay(entry.date), typeLabel, MoneyUtil.formatMoney(entry.amount))
+                listOf(entry.name, dateText, typeLabel, MoneyUtil.formatMoney(entry.amount))
             }
             var cx = margin
             vals.forEachIndexed { colIdx, text ->
@@ -453,7 +441,7 @@ object ReportExporter {
                     else -> Color.parseColor("#0F172A")
                 }
                 cellPaint.typeface = if (colIdx == 3) boldTypeface else typeface
-                val clipped = TextUtils.ellipsize(text, cellPaint, w - 22f, TextUtils.TruncateAt.END).toString()
+                val clipped = TextUtils.ellipsize(text, cellPaint, w - 20f, TextUtils.TruncateAt.END).toString()
                 if (colIdx == 3) {
                     val tw = cellPaint.measureText(clipped)
                     canvas.drawText(clipped, cx + w - tw - 12f, y + 30f, cellPaint)
@@ -474,14 +462,21 @@ object ReportExporter {
         fileToResult(context, outFile, ExportFormat.JPG)
     }
 
+    /**
+     * Generates a standards-compliant OOXML (.xlsx) workbook using:
+     * - xl/sharedStrings.xml (t="s") so WPS Office, Excel & Google Sheets never open blank
+     * - xl/styles.xml with explicit white backgrounds, dark text, borders & number formatting
+     * - Separate Income / Expense numeric columns
+     * - Real Excel formulas (=SUM(...), subtraction balance) with cached values and fullCalcOnLoad="1"
+     */
     suspend fun exportExcel(
         context: Context,
         entries: List<LedgerEntry>,
         strings: KhataStrings,
         fileName: String,
+        reportTitle: String = strings.appTitle,
     ): ExportResult = withContext(Dispatchers.IO) {
         val outFile = File(ensureExportDir(context), fileName)
-        val hasNote = entries.any { it.note.isNotBlank() }
 
         fun xmlEsc(s: String): String = buildString(s.length) {
             for (ch in s) {
@@ -491,45 +486,254 @@ object ReportExporter {
                     '>' -> append("&gt;")
                     '"' -> append("&quot;")
                     '\'' -> append("&apos;")
-                    else -> append(ch)
+                    else -> if (ch.code >= 0x20 || ch == '\t' || ch == '\n' || ch == '\r') append(ch)
                 }
             }
         }
 
-        fun colLetter(idx: Int): String = ('A' + idx).toString()
+        fun fmtNum(v: Double): String = String.format(Locale.US, "%.2f", v)
+
+        // Shared strings table (avoids blank rendering of inlineStr in WPS Office / mobile viewers)
+        val sharedStrings = ArrayList<String>()
+        val sharedIndex = HashMap<String, Int>()
+        fun intern(str: String): Int = sharedIndex.getOrPut(str) {
+            val idx = sharedStrings.size
+            sharedStrings.add(str)
+            idx
+        }
+
+        val totalInc = entries.filter { it.type == "income" }.sumOf { it.amount }
+        val totalExp = entries.filter { it.type == "expense" }.sumOf { it.amount }
+        val balance = totalInc - totalExp
+
+        val titleIdx = intern(reportTitle)
+        val subtitleIdx = intern("${strings.appTitle} • ${strings.appSubtitle}")
+        val hdrIdxList = listOf(
+            "#",
+            strings.colName,
+            strings.colDate,
+            strings.colType,
+            "${strings.typeIncomeTag} (₹)",
+            "${strings.typeExpenseTag} (₹)",
+            strings.colNote,
+        ).map { intern(it) }
+        val totalLabelIdx = intern(strings.excelTotalRow)
+        val balanceLabelIdx = intern(strings.excelBalanceRow)
+
+        val rowCount = entries.size
+        val firstDataRow = 5
+        val lastDataRow = if (rowCount > 0) firstDataRow + rowCount - 1 else firstDataRow
+        val totalRow = lastDataRow + 1
+        val balanceRow = totalRow + 1
+        val sumIncomeFormula = if (rowCount > 0) "SUM(E$firstDataRow:E$lastDataRow)" else "0"
+        val sumExpenseFormula = if (rowCount > 0) "SUM(F$firstDataRow:F$lastDataRow)" else "0"
+        val balanceFormula = "E$totalRow-F$totalRow"
+
+        // Pre-intern all string values before emitting XML so sharedStrings.xml is complete
+        val dataSharedRows = entries.map { e ->
+            Triple(
+                intern(e.name),
+                intern(DateUtil.formatDateDisplay(e.date, strings.langCode)),
+                intern(if (e.type == "income") strings.typeIncomeTag else strings.typeExpenseTag),
+            ) to intern(e.note)
+        }
+
+        // Style IDs in xl/styles.xml:
+        // 0 = Default white background, dark text (#0F172A)
+        // 1 = Title banner (Navy #0F2547 bg, AmberGold #F5C767 bold 14pt text)
+        // 2 = Subtitle banner (Slate light #EFF6FF bg, Navy bold 10pt text)
+        // 3 = Table Header (Navy #0F2547 bg, white bold 11pt text, border)
+        // 4 = Data text cell (White #FFFFFF bg, dark text #0F172A, border)
+        // 5 = Data text alt row (#F8FAFC bg, dark text #0F172A, border)
+        // 6 = Income number cell (White bg, emerald bold #059669, #,##0.00, border)
+        // 7 = Expense number cell (White bg, rose bold #E11D48, #,##0.00, border)
+        // 8 = Income Total formula cell (Emerald surface #ECFDF5 bg, emerald bold, #,##0.00, border)
+        // 9 = Expense Total formula cell (Rose surface #FFF1F2 bg, rose bold, #,##0.00, border)
+        // 10 = Balance Total label/formula cell (Blue surface #EFF6FF bg, navy/blue bold, border)
+        // 11 = Balance formula number cell (Blue surface #EFF6FF bg, blue bold #1D4ED8, #,##0.00, border)
+        // 12 = Totals label cell (Slate #E2E8F0 bg, navy bold #0F2547, border)
+        // 13 = Income number alt (#F8FAFC bg, emerald bold #059669, #,##0.00, border)
+        // 14 = Expense number alt (#F8FAFC bg, rose bold #E11D48, #,##0.00, border)
 
         val sheetXml = buildString {
             append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
-            append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>""")
+            append("""<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">""")
+            append("""<dimension ref="A1:G$balanceRow"/>""")
+            append("""<sheetViews><sheetView tabSelected="1" workbookViewId="0"/></sheetViews>""")
+            append("""<sheetFormatPr defaultRowHeight="22"/>""")
+            append("""<cols>""")
+            append("""<col min="1" max="1" width="6" customWidth="1"/>""")
+            append("""<col min="2" max="2" width="22" customWidth="1"/>""")
+            append("""<col min="3" max="3" width="20" customWidth="1"/>""")
+            append("""<col min="4" max="4" width="12" customWidth="1"/>""")
+            append("""<col min="5" max="5" width="16" customWidth="1"/>""")
+            append("""<col min="6" max="6" width="16" customWidth="1"/>""")
+            append("""<col min="7" max="7" width="28" customWidth="1"/>""")
+            append("""</cols>""")
+            append("""<sheetData>""")
 
-            // Row 1: Header
-            val headers = if (hasNote) {
-                listOf(strings.colName, strings.colDate, strings.colType, "${strings.colAmount} (₹)", strings.colNote)
+            // Row 1: Title Banner
+            append("""<row r="1" ht="30" customHeight="1">""")
+            append("""<c r="A1" t="s" s="1"><v>$titleIdx</v></c>""")
+            for (c in 'B'..'G') append("""<c r="${c}1" s="1"/>""")
+            append("""</row>""")
+
+            // Row 2: Subtitle Banner
+            append("""<row r="2" ht="22" customHeight="1">""")
+            append("""<c r="A2" t="s" s="2"><v>$subtitleIdx</v></c>""")
+            for (c in 'B'..'G') append("""<c r="${c}2" s="2"/>""")
+            append("""</row>""")
+
+            // Row 3: Blank spacer with white style
+            append("""<row r="3" ht="10" customHeight="1"/>""")
+
+            // Row 4: Table Headers
+            append("""<row r="4" ht="26" customHeight="1">""")
+            val cols = arrayOf('A', 'B', 'C', 'D', 'E', 'F', 'G')
+            hdrIdxList.forEachIndexed { i, sIdx ->
+                append("""<c r="${cols[i]}4" t="s" s="3"><v>$sIdx</v></c>""")
+            }
+            append("""</row>""")
+
+            // Data rows
+            if (entries.isEmpty()) {
+                val emptyIdx = intern(strings.noEntries)
+                append("""<row r="$firstDataRow" ht="22" customHeight="1">""")
+                append("""<c r="A$firstDataRow" s="4"><v>0</v></c>""")
+                append("""<c r="B$firstDataRow" t="s" s="4"><v>$emptyIdx</v></c>""")
+                append("""<c r="C$firstDataRow" s="4"/>""")
+                append("""<c r="D$firstDataRow" s="4"/>""")
+                append("""<c r="E$firstDataRow" s="6"><v>0.00</v></c>""")
+                append("""<c r="F$firstDataRow" s="7"><v>0.00</v></c>""")
+                append("""<c r="G$firstDataRow" s="4"/>""")
+                append("""</row>""")
             } else {
-                listOf(strings.colName, strings.colDate, strings.colType, "${strings.colAmount} (₹)")
-            }
-            append("""<row r="1">""")
-            headers.forEachIndexed { colIdx, h ->
-                val ref = "${colLetter(colIdx)}1"
-                append("""<c r="$ref" t="inlineStr"><is><t>${xmlEsc(h)}</t></is></c>""")
-            }
-            append("</row>")
+                entries.forEachIndexed { idx, e ->
+                    val r = firstDataRow + idx
+                    val isAlt = idx % 2 == 1
+                    val txtStyle = if (isAlt) 5 else 4
+                    val incStyle = if (isAlt) 13 else 6
+                    val expStyle = if (isAlt) 14 else 7
+                    val (triple, noteIdx) = dataSharedRows[idx]
+                    val (nameIdx, dateIdx, typeIdx) = triple
 
-            entries.forEachIndexed { idx, e ->
-                val rowNum = idx + 2
-                val typeLabel = if (e.type == "income") strings.typeIncomeTag else strings.typeExpenseTag
-                append("""<row r="$rowNum">""")
-                append("""<c r="A$rowNum" t="inlineStr"><is><t>${xmlEsc(e.name)}</t></is></c>""")
-                append("""<c r="B$rowNum" t="inlineStr"><is><t>${xmlEsc(DateUtil.formatDateDisplay(e.date))}</t></is></c>""")
-                append("""<c r="C$rowNum" t="inlineStr"><is><t>${xmlEsc(typeLabel)}</t></is></c>""")
-                append("""<c r="D$rowNum"><v>${e.amount}</v></c>""")
-                if (hasNote) {
-                    append("""<c r="E$rowNum" t="inlineStr"><is><t>${xmlEsc(e.note)}</t></is></c>""")
+                    append("""<row r="$r" ht="22" customHeight="1">""")
+                    append("""<c r="A$r" s="$txtStyle"><v>${idx + 1}</v></c>""")
+                    append("""<c r="B$r" t="s" s="$txtStyle"><v>$nameIdx</v></c>""")
+                    append("""<c r="C$r" t="s" s="$txtStyle"><v>$dateIdx</v></c>""")
+                    append("""<c r="D$r" t="s" s="$txtStyle"><v>$typeIdx</v></c>""")
+                    if (e.type == "income") {
+                        append("""<c r="E$r" s="$incStyle"><v>${fmtNum(e.amount)}</v></c>""")
+                        append("""<c r="F$r" s="$expStyle"><v>0.00</v></c>""")
+                    } else {
+                        append("""<c r="E$r" s="$incStyle"><v>0.00</v></c>""")
+                        append("""<c r="F$r" s="$expStyle"><v>${fmtNum(e.amount)}</v></c>""")
+                    }
+                    append("""<c r="G$r" t="s" s="$txtStyle"><v>$noteIdx</v></c>""")
+                    append("""</row>""")
                 }
-                append("</row>")
             }
-            append("</sheetData></worksheet>")
+
+            // Totals Row with REAL Excel =SUM(...) formulas + cached values
+            append("""<row r="$totalRow" ht="25" customHeight="1">""")
+            append("""<c r="A$totalRow" s="12"/>""")
+            append("""<c r="B$totalRow" t="s" s="12"><v>$totalLabelIdx</v></c>""")
+            append("""<c r="C$totalRow" s="12"/>""")
+            append("""<c r="D$totalRow" s="12"/>""")
+            append("""<c r="E$totalRow" s="8"><f>$sumIncomeFormula</f><v>${fmtNum(totalInc)}</v></c>""")
+            append("""<c r="F$totalRow" s="9"><f>$sumExpenseFormula</f><v>${fmtNum(totalExp)}</v></c>""")
+            append("""<c r="G$totalRow" s="12"/>""")
+            append("""</row>""")
+
+            // Balance / Due Row with REAL Excel subtraction formula + cached value
+            append("""<row r="$balanceRow" ht="26" customHeight="1">""")
+            append("""<c r="A$balanceRow" s="10"/>""")
+            append("""<c r="B$balanceRow" t="s" s="10"><v>$balanceLabelIdx</v></c>""")
+            append("""<c r="C$balanceRow" s="10"/>""")
+            append("""<c r="D$balanceRow" s="10"/>""")
+            append("""<c r="E$balanceRow" s="11"><f>$balanceFormula</f><v>${fmtNum(balance)}</v></c>""")
+            append("""<c r="F$balanceRow" s="10"/>""")
+            append("""<c r="G$balanceRow" s="10"/>""")
+            append("""</row>""")
+
+            append("""</sheetData>""")
+            append("""<mergeCells count="2">""")
+            append("""<mergeCell ref="A1:G1"/>""")
+            append("""<mergeCell ref="A2:G2"/>""")
+            append("""</mergeCells>""")
+            append("""<pageMargins left="0.5" right="0.5" top="0.5" bottom="0.5" header="0.3" footer="0.3"/>""")
+            append("""</worksheet>""")
         }
+
+        val sharedStringsXml = buildString {
+            append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""")
+            append("""<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${sharedStrings.size}" uniqueCount="${sharedStrings.size}">""")
+            for (s in sharedStrings) {
+                append("""<si><t xml:space="preserve">${xmlEsc(s)}</t></si>""")
+            }
+            append("""</sst>""")
+        }
+
+        val stylesXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="1">
+    <numFmt numFmtId="164" formatCode="#,##0.00"/>
+  </numFmts>
+  <fonts count="8">
+    <font><sz val="11"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
+    <font><b/><sz val="14"/><color rgb="FFF5C767"/><name val="Calibri"/></font>
+    <font><b/><sz val="10"/><color rgb="FF0F2547"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><color rgb="FF059669"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><color rgb="FFE11D48"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><color rgb="FF1D4ED8"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><color rgb="FF0F2547"/><name val="Calibri"/></font>
+  </fonts>
+  <fills count="9">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF0F2547"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFEFF6FF"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFECFDF5"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFF1F2"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/><bgColor indexed="64"/></patternFill></fill>
+  </fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FFCBD5E1"/></left>
+      <right style="thin"><color rgb="FFCBD5E1"/></right>
+      <top style="thin"><color rgb="FFCBD5E1"/></top>
+      <bottom style="thin"><color rgb="FFCBD5E1"/></bottom>
+      <diagonal/>
+    </border>
+  </borders>
+  <cellStyleXfs count="1">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+  </cellStyleXfs>
+  <cellXfs count="15">
+    <xf numFmtId="0" fontId="0" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
+    <xf numFmtId="0" fontId="1" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="164" fontId="4" fillId="2" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="5" fillId="2" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="4" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="5" fillId="7" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="7" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="6" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="7" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="4" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="5" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+  </cellXfs>
+  <cellStyles count="1">
+    <cellStyle name="Normal" xfId="0" builtinId="0"/>
+  </cellStyles>
+</styleSheet>"""
 
         val contentTypes = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -537,6 +741,8 @@ object ReportExporter {
   <Default Extension="xml" ContentType="application/xml"/>
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
   <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
 </Types>"""
 
         val rootRels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -545,15 +751,18 @@ object ReportExporter {
 </Relationships>"""
 
         val workbook = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/package/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
     <sheet name="Khata" sheetId="1" r:id="rId1"/>
   </sheets>
+  <calcPr fullCalcOnLoad="1"/>
 </workbook>"""
 
         val workbookRels = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>
 </Relationships>"""
 
         val baos = ByteArrayOutputStream()
@@ -567,6 +776,8 @@ object ReportExporter {
             addEntry("_rels/.rels", rootRels)
             addEntry("xl/workbook.xml", workbook)
             addEntry("xl/_rels/workbook.xml.rels", workbookRels)
+            addEntry("xl/styles.xml", stylesXml)
+            addEntry("xl/sharedStrings.xml", sharedStringsXml)
             addEntry("xl/worksheets/sheet1.xml", sheetXml)
         }
         FileOutputStream(outFile).use { it.write(baos.toByteArray()) }

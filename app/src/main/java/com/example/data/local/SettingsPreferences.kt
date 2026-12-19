@@ -12,7 +12,6 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -21,7 +20,7 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 )
 
 const val DEFAULT_GOOGLE_CLIENT_ID =
-    "392378995262-qegka6uqikg7k7q3cl2iptj919fhgb48.apps.googleusercontent.com"
+    "392378995262-6d9g1hc0269td899nr76dkap968istrl.apps.googleusercontent.com"
 
 data class AppSettings(
     val language: String = "bn",
@@ -34,6 +33,9 @@ data class AppSettings(
     val hasSeededDemo: Boolean = false,
     val pinLockEnabled: Boolean = false,
     val hasPinSet: Boolean = false,
+    val fingerprintEnabled: Boolean = true,
+    val recoveryQuestion: String = "",
+    val hasRecoverySet: Boolean = false,
 )
 
 class SettingsPreferences(private val context: Context) {
@@ -51,13 +53,18 @@ class SettingsPreferences(private val context: Context) {
         val APP_PIN_HASH = stringPreferencesKey("app_pin_hash")
         val APP_PIN_SALT = stringPreferencesKey("app_pin_salt")
         val PIN_LENGTH = intPreferencesKey("pin_length")
+        val FINGERPRINT_ENABLED = booleanPreferencesKey("fingerprint_enabled")
+        val RECOVERY_QUESTION = stringPreferencesKey("recovery_question")
+        val RECOVERY_HASH = stringPreferencesKey("recovery_hash")
+        val RECOVERY_SALT = stringPreferencesKey("recovery_salt")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         val hasSixDigitPin = !prefs[Keys.APP_PIN_HASH].isNullOrBlank() && (prefs[Keys.PIN_LENGTH] == 6)
+        val hasRecovery = !prefs[Keys.RECOVERY_HASH].isNullOrBlank()
         AppSettings(
             language = prefs[Keys.LANGUAGE] ?: "bn",
-            googleClientId = prefs[Keys.GOOGLE_CLIENT_ID]?.takeIf { it.isNotBlank() } ?: DEFAULT_GOOGLE_CLIENT_ID,
+            googleClientId = DEFAULT_GOOGLE_CLIENT_ID,
             signedInEmail = prefs[Keys.SIGNED_IN_EMAIL] ?: "",
             signedInName = prefs[Keys.SIGNED_IN_NAME] ?: "",
             driveAuthorized = prefs[Keys.DRIVE_AUTHORIZED] ?: false,
@@ -66,6 +73,9 @@ class SettingsPreferences(private val context: Context) {
             hasSeededDemo = prefs[Keys.HAS_SEEDED_DEMO] ?: false,
             pinLockEnabled = (prefs[Keys.PIN_LOCK_ENABLED] ?: false) && hasSixDigitPin,
             hasPinSet = hasSixDigitPin,
+            fingerprintEnabled = prefs[Keys.FINGERPRINT_ENABLED] ?: true,
+            recoveryQuestion = prefs[Keys.RECOVERY_QUESTION] ?: "",
+            hasRecoverySet = hasRecovery,
         )
     }
 
@@ -112,10 +122,8 @@ class SettingsPreferences(private val context: Context) {
 
     suspend fun setPin(pin: String, enableLock: Boolean = true) {
         require(pin.length == 6 && pin.all { it.isDigit() }) { "PIN must be 6 digits" }
-        val saltBytes = ByteArray(16)
-        SecureRandom().nextBytes(saltBytes)
-        val saltHex = saltBytes.joinToString("") { "%02x".format(it) }
-        val hashHex = hashPin(saltHex, pin)
+        val saltHex = generateSaltHex()
+        val hashHex = sha256Salted(saltHex, pin)
         context.settingsDataStore.edit {
             it[Keys.APP_PIN_SALT] = saltHex
             it[Keys.APP_PIN_HASH] = hashHex
@@ -130,22 +138,60 @@ class SettingsPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setFingerprintEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[Keys.FINGERPRINT_ENABLED] = enabled
+        }
+    }
+
     suspend fun verifyPin(pin: String): Boolean {
         if (pin.length != 6 || !pin.all { it.isDigit() }) return false
         val prefs = context.settingsDataStore.data.first()
         if (prefs[Keys.PIN_LENGTH] != 6) return false
         val saltHex = prefs[Keys.APP_PIN_SALT] ?: return false
         val storedHash = prefs[Keys.APP_PIN_HASH] ?: return false
-        val computedHash = hashPin(saltHex, pin)
+        val computedHash = sha256Salted(saltHex, pin)
         return MessageDigest.isEqual(
             storedHash.toByteArray(Charsets.UTF_8),
             computedHash.toByteArray(Charsets.UTF_8),
         )
     }
 
-    private fun hashPin(saltHex: String, pin: String): String {
+    suspend fun setRecoverySecret(question: String, answer: String) {
+        val cleanQuestion = question.trim()
+        val cleanAnswer = answer.trim().lowercase()
+        require(cleanAnswer.isNotEmpty()) { "Recovery answer/code cannot be empty" }
+        val saltHex = generateSaltHex()
+        val hashHex = sha256Salted(saltHex, cleanAnswer)
+        context.settingsDataStore.edit {
+            it[Keys.RECOVERY_QUESTION] = cleanQuestion
+            it[Keys.RECOVERY_SALT] = saltHex
+            it[Keys.RECOVERY_HASH] = hashHex
+        }
+    }
+
+    suspend fun verifyRecoverySecret(answer: String): Boolean {
+        val cleanAnswer = answer.trim().lowercase()
+        if (cleanAnswer.isEmpty()) return false
+        val prefs = context.settingsDataStore.data.first()
+        val saltHex = prefs[Keys.RECOVERY_SALT] ?: return false
+        val storedHash = prefs[Keys.RECOVERY_HASH] ?: return false
+        val computedHash = sha256Salted(saltHex, cleanAnswer)
+        return MessageDigest.isEqual(
+            storedHash.toByteArray(Charsets.UTF_8),
+            computedHash.toByteArray(Charsets.UTF_8),
+        )
+    }
+
+    private fun generateSaltHex(): String {
+        val saltBytes = ByteArray(16)
+        SecureRandom().nextBytes(saltBytes)
+        return saltBytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun sha256Salted(saltHex: String, secret: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
-            .digest("$saltHex:$pin".toByteArray(Charsets.UTF_8))
+            .digest("$saltHex:$secret".toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
     }
 }

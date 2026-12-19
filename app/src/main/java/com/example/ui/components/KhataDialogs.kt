@@ -115,20 +115,16 @@ fun KhataDatePickerDialog(
 @Composable
 fun MonthYearPickerDialog(
     initialYearMonth: String,
+    langCode: String = "bn",
     onDismiss: () -> Unit,
     onConfirmYearMonth: (String) -> Unit,
 ) {
     val parts = initialYearMonth.split("-")
-    val initYear = parts.getOrNull(0)?.toIntOrNull() ?: 2026
+    val initYear = parts.getOrNull(0)?.toIntOrNull() ?: DateUtil.currentYear()
     val initMonth = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 12) ?: 1
 
     var selectedYear by remember { mutableIntStateOf(initYear) }
     var selectedMonth by remember { mutableIntStateOf(initMonth) }
-
-    val monthLabels = listOf(
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
-    )
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -151,8 +147,9 @@ fun MonthYearPickerDialog(
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous year")
                     }
                     Text(
-                        text = selectedYear.toString(),
+                        text = DateUtil.formatYear(selectedYear, langCode),
                         style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
                         color = RoyalNavy,
                     )
                     IconButton(onClick = { selectedYear += 1 }) {
@@ -178,11 +175,12 @@ fun MonthYearPickerDialog(
                                 color = if (isSelected) RoyalNavy else SlateSurfaceAlt,
                                 border = BorderStroke(1.dp, if (isSelected) RoyalNavy else SlateBorder),
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
                                     Text(
-                                        text = monthLabels[monthNum - 1],
+                                        text = DateUtil.monthName(monthNum, langCode, full = false),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = if (isSelected) AmberGold else SlateTextPrimary,
+                                        maxLines = 1,
                                     )
                                 }
                             }
@@ -370,7 +368,7 @@ fun EditEntryDialog(
                         .fillMaxWidth()
                         .height(48.dp),
                 ) {
-                    Text("${strings.colDate}: ${DateUtil.formatDateDisplay(dateIso)}", color = SlateTextPrimary)
+                    Text("${strings.colDate}: ${DateUtil.formatDateDisplay(dateIso, strings.langCode)}", color = SlateTextPrimary)
                 }
 
                 Row(
@@ -467,6 +465,7 @@ fun ExportScopeDialog(
     if (showMonthPicker) {
         MonthYearPickerDialog(
             initialYearMonth = selectedMonth,
+            langCode = strings.langCode,
             onDismiss = { showMonthPicker = false },
             onConfirmYearMonth = { selectedMonth = it },
         )
@@ -560,9 +559,9 @@ fun ExportScopeDialog(
                     ) {
                         Text(
                             text = if (mode == ExportScopeMode.DAY) {
-                                DateUtil.formatDateDisplay(selectedDate)
+                                DateUtil.formatDateDisplay(selectedDate, strings.langCode)
                             } else {
-                                DateUtil.formatMonthDisplay(selectedMonth)
+                                DateUtil.formatMonthDisplay(selectedMonth, strings.langCode, full = true)
                             },
                             color = SlateTextPrimary,
                             fontWeight = FontWeight.Bold,
@@ -644,7 +643,7 @@ fun ExportReadyDialog(
                         Spacer(Modifier.width(6.dp))
                         Text(strings.shareReport, maxLines = 1)
                     }
-                    if (result.format == ExportFormat.PDF || result.format == ExportFormat.JPG) {
+                    if (result.format == ExportFormat.PDF || result.format == ExportFormat.JPG || result.format == ExportFormat.EXCEL) {
                         OutlinedButton(
                             onClick = { onOpen(result) },
                             modifier = Modifier

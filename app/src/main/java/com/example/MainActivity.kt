@@ -1,9 +1,9 @@
 package com.example
 
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -11,6 +11,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,12 +40,13 @@ import com.example.ui.screens.IndividualReportScreen
 import com.example.ui.screens.MainLedgerScreen
 import com.example.ui.screens.PinLockScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.YearlyHisabScreen
 import com.example.ui.theme.NepalBaburKhataTheme
 import com.example.ui.theme.RoyalNavy
 import com.example.ui.viewmodel.KhataUiEvent
 import com.example.ui.viewmodel.KhataViewModel
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val khataViewModel: KhataViewModel by viewModels()
 
@@ -184,9 +189,31 @@ class MainActivity : ComponentActivity() {
                         }
                         state.isAppLocked -> {
                             PinLockScreen(
+                                strings = state.strings,
                                 errorMessage = state.pinErrorMessage,
+                                fingerprintEnabled = state.settings.fingerprintEnabled,
+                                signedInEmail = state.settings.signedInEmail,
+                                hasRecoverySet = state.settings.hasRecoverySet,
+                                recoveryQuestion = state.settings.recoveryQuestion,
+                                isResettingPinAfterRecovery = state.isResettingPinAfterRecovery,
                                 onClearError = khataViewModel::clearPinError,
                                 onSubmitPin = khataViewModel::submitUnlockPin,
+                                onFingerprintClick = {
+                                    triggerFingerprintPrompt(
+                                        title = state.strings.fingerprintPromptTitle,
+                                        subtitle = state.strings.fingerprintPromptSubtitle,
+                                        cancelText = state.strings.cancel,
+                                        unavailableToast = state.strings.fingerprintUnavailableToast,
+                                        failedToast = state.strings.fingerprintFailedToast,
+                                    )
+                                },
+                                onVerifyViaGoogle = {
+                                    khataViewModel.startGoogleVerificationForPinReset(this@MainActivity)
+                                },
+                                onVerifyRecoveryAnswer = khataViewModel::verifyRecoverySecret,
+                                onRecoveryVerified = khataViewModel::beginPinResetAfterRecovery,
+                                onCompleteRecoveryPinReset = khataViewModel::completeRecoveryPinReset,
+                                onCancelRecoveryPinReset = khataViewModel::cancelRecoveryPinReset,
                                 onBackMinimize = { moveTaskToBack(true) },
                             )
                         }
@@ -208,8 +235,18 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onClearAllData = khataViewModel::clearAllData,
                                 onTogglePinLock = khataViewModel::setPinLockEnabled,
+                                onToggleFingerprint = khataViewModel::setFingerprintEnabled,
                                 onSavePin = khataViewModel::saveNewPin,
                                 onVerifyCurrentPin = khataViewModel::verifyPinForSettings,
+                                onSaveRecoverySecret = khataViewModel::saveRecoverySecret,
+                            )
+                        }
+                        state.showYearlyHisab -> {
+                            YearlyHisabScreen(
+                                state = state,
+                                onClose = khataViewModel::closeYearlyHisab,
+                                onJumpToMonth = khataViewModel::jumpToMonthFromYearly,
+                                onExportYear = khataViewModel::exportYearlyReport,
                             )
                         }
                         state.individualName != null -> {
@@ -236,6 +273,7 @@ class MainActivity : ComponentActivity() {
                                 onSetFilterMonth = khataViewModel::setMainFilterMonth,
                                 onSetSearchQuery = khataViewModel::setSearchQuery,
                                 onOpenIndividual = khataViewModel::openIndividualReport,
+                                onOpenYearlyHisab = khataViewModel::openYearlyHisab,
                                 onExportMain = khataViewModel::exportMainReport,
                             )
                         }
@@ -263,5 +301,61 @@ class MainActivity : ComponentActivity() {
         if (uri.scheme == expectedUriPrefix && uri.path == "/oauth2redirect") {
             khataViewModel.handleBrowserOAuthRedirect(uri)
         }
+    }
+
+    private fun triggerFingerprintPrompt(
+        title: String,
+        subtitle: String,
+        cancelText: String,
+        unavailableToast: String,
+        failedToast: String,
+    ) {
+        val hasFingerprintHardware = packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
+        val biometricManager = BiometricManager.from(this)
+        val canAuth = biometricManager.canAuthenticate(
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK
+        )
+        if (!hasFingerprintHardware || canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
+            Toast.makeText(this, unavailableToast, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val executor = ContextCompat.getMainExecutor(this)
+        val prompt = BiometricPrompt(
+            this,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    super.onAuthenticationSucceeded(result)
+                    khataViewModel.unlockViaBiometric()
+                }
+
+                override fun onAuthenticationFailed() {
+                    super.onAuthenticationFailed()
+                    Toast.makeText(this@MainActivity, failedToast, Toast.LENGTH_SHORT).show()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    super.onAuthenticationError(errorCode, errString)
+                    if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                        errorCode != BiometricPrompt.ERROR_CANCELED
+                    ) {
+                        Toast.makeText(this@MainActivity, errString, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+        )
+
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .setSubtitle(subtitle)
+            .setNegativeButtonText(cancelText)
+            .setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK
+            )
+            .build()
+
+        prompt.authenticate(promptInfo)
     }
 }

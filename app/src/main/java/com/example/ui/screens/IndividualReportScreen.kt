@@ -393,7 +393,7 @@ fun IndividualReportScreen(
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 Text(
-                                                    text = DateUtil.formatDateDisplay(entry.date),
+                                                    text = DateUtil.formatDateDisplay(entry.date, s.langCode),
                                                     style = MaterialTheme.typography.bodySmall,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = SlateTextPrimary,
@@ -543,7 +543,7 @@ private fun IndTSide(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = DateUtil.formatDateDisplay(entry.date),
+                        text = DateUtil.formatDateDisplay(entry.date, strings.langCode),
                         style = MaterialTheme.typography.bodySmall,
                         color = SlateTextPrimary,
                         modifier = Modifier.weight(1f),

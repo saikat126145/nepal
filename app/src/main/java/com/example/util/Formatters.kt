@@ -10,12 +10,47 @@ import java.util.Locale
 object DateUtil {
     private val isoFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     private val monthFormat = SimpleDateFormat("yyyy-MM", Locale.US)
-    private val displayFormat = SimpleDateFormat("dd/MM/yyyy", Locale.US)
-    private val timestampFormat = SimpleDateFormat("dd/MM/yyyy hh:mm a", Locale.US)
+    private val timestampFormat = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US)
+
+    private val bnMonths = arrayOf(
+        "জানুয়ারি", "ফেব্রুয়ারি", "মার্চ", "এপ্রিল",
+        "মে", "জুন", "জুলাই", "আগস্ট",
+        "সেপ্টেম্বর", "অক্টোবর", "নভেম্বর", "ডিসেম্বর"
+    )
+    private val enMonths = arrayOf(
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    )
+    private val enMonthsFull = arrayOf(
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"
+    )
+
+    private val bnDigits = charArrayOf('০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯')
+
+    fun toBengaliDigits(input: String): String = buildString(input.length) {
+        for (ch in input) {
+            if (ch in '0'..'9') append(bnDigits[ch - '0']) else append(ch)
+        }
+    }
+
+    fun formatYear(year: Int, lang: String = "bn"): String =
+        if (lang == "en") year.toString() else toBengaliDigits(year.toString())
+
+    fun monthName(monthNumber: Int, lang: String = "bn", full: Boolean = true): String {
+        val idx = (monthNumber - 1).coerceIn(0, 11)
+        return when {
+            lang == "en" && full -> enMonthsFull[idx]
+            lang == "en" -> enMonths[idx]
+            else -> bnMonths[idx]
+        }
+    }
 
     fun todayIso(): String = isoFormat.format(Date())
 
     fun currentMonthIso(): String = monthFormat.format(Date())
+
+    fun currentYear(): Int = Calendar.getInstance().get(Calendar.YEAR)
 
     fun millisToIso(millis: Long): String = isoFormat.format(Date(millis))
 
@@ -27,19 +62,42 @@ object DateUtil {
         }
     }
 
-    fun formatDateDisplay(iso: String): String {
+    /**
+     * Always includes the year beside the date:
+     * - Bengali ("bn"): e.g. "১৯ ডিসেম্বর ২০২৬"
+     * - English ("en"): e.g. "19 Dec 2026"
+     */
+    fun formatDateDisplay(iso: String, lang: String = "bn"): String {
         val parts = iso.split("-")
-        return if (parts.size == 3) "${parts[2]}/${parts[1]}/${parts[0]}" else iso
+        if (parts.size != 3) return iso
+        val year = parts[0]
+        val monthIdx = parts[1].toIntOrNull()?.minus(1) ?: return iso
+        val dayInt = parts[2].toIntOrNull() ?: return iso
+        if (monthIdx !in 0..11) return iso
+        return if (lang == "en") {
+            "$dayInt ${enMonths[monthIdx]} $year"
+        } else {
+            "${toBengaliDigits(dayInt.toString())} ${bnMonths[monthIdx]} ${toBengaliDigits(year)}"
+        }
     }
 
-    fun formatMonthDisplay(ym: String): String {
+    /**
+     * Always includes the year beside the month:
+     * - Bengali ("bn"): e.g. "ডিসেম্বর ২০২৬"
+     * - English ("en"): e.g. "Dec 2026"
+     */
+    fun formatMonthDisplay(ym: String, lang: String = "bn", full: Boolean = false): String {
         val parts = ym.split("-")
         if (parts.size != 2) return ym
-        val monthIdx = parts[1].toIntOrNull()?.minus(1) ?: return ym
-        val cal = Calendar.getInstance()
-        cal.set(Calendar.MONTH, monthIdx.coerceIn(0, 11))
-        val monthName = SimpleDateFormat("MMM", Locale.US).format(cal.time)
-        return "$monthName ${parts[0]}"
+        val year = parts[0]
+        val monthNum = parts[1].toIntOrNull() ?: return ym
+        if (monthNum !in 1..12) return ym
+        val name = monthName(monthNum, lang, full)
+        return if (lang == "en") {
+            "$name $year"
+        } else {
+            "$name ${toBengaliDigits(year)}"
+        }
     }
 
     fun formatDateTime(millis: Long): String {
