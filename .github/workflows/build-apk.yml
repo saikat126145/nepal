@@ -22,8 +22,15 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Generate Android launcher icons from logo.png
+      - name: Verify or generate Android launcher icons
         run: |
+          if [ -f app/src/main/res/mipmap-xxxhdpi/ic_launcher.png ] && \
+            [ -f app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png ] && \
+            [ -f app/src/main/res/drawable/ic_launcher_foreground_img.png ]; then
+            echo "Launcher icons already exist in app/src/main/res, skipping regeneration."
+            exit 0
+          fi
+
           SRC=""
           for candidate in \
             "app/src/main/res/drawable/logo.png" \
@@ -36,19 +43,22 @@ jobs:
           done
 
           if [ -z "$SRC" ]; then
-            echo "No logo.png found, skipping icon generation"
+            echo "No logo.png found, skipping icon generation."
             exit 0
           fi
 
           if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
-            sudo apt-get update -qq
-            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq imagemagick
+            sudo apt-get update -qq || true
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq imagemagick || true
           fi
 
           if command -v magick >/dev/null 2>&1; then
             IMG_CMD="magick"
-          else
+          elif command -v convert >/dev/null 2>&1; then
             IMG_CMD="convert"
+          else
+            echo "WARNING: ImageMagick unavailable, keeping existing launcher icons."
+            exit 0
           fi
 
           RES_DIR="app/src/main/res"
@@ -111,21 +121,20 @@ jobs:
       - name: Prepare fixed debug keystore
         run: |
           if [ ! -f debug.keystore.base64 ]; then
-            echo "ERROR: Permanent debug.keystore.base64 is missing! Refusing to generate a random keystore."
+            echo "ERROR: Permanent debug.keystore.base64 is missing in repository root!"
+            ls -la
             exit 1
           fi
           tr -d '\r\n\t ' < debug.keystore.base64 | base64 -d > debug.keystore
-          ACTUAL_SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -m1 "SHA1:" | awk '{print $2}' | tr -d '\r\n ')
+          KEYTOOL_OUT="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey)"
+          echo "$KEYTOOL_OUT"
+          ACTUAL_SHA1="$(printf '%s\n' "$KEYTOOL_OUT" | grep "SHA1:" | head -n 1 | awk '{print $2}' | tr -d '\r\n ')"
           EXPECTED_SHA1="6E:6A:5C:76:6B:76:EF:24:36:CB:8E:D1:79:2D:33:2F:74:22:9F:FD"
           echo "Debug Keystore SHA-1: $ACTUAL_SHA1"
           if [ "$ACTUAL_SHA1" != "$EXPECTED_SHA1" ]; then
             echo "ERROR: SHA-1 mismatch! Expected $EXPECTED_SHA1, got $ACTUAL_SHA1"
             exit 1
           fi
-
-      - name: Print debug keystore SHA-1
-        run: |
-          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey
 
       - name: Make gradlew executable
         run: chmod +x gradlew
