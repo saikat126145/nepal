@@ -40,16 +40,22 @@ jobs:
             exit 0
           fi
 
-          if ! command -v convert >/dev/null 2>&1; then
+          if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
             sudo apt-get update -qq
-            sudo apt-get install -y -qq imagemagick
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq imagemagick
+          fi
+
+          if command -v magick >/dev/null 2>&1; then
+            IMG_CMD="magick"
+          else
+            IMG_CMD="convert"
           fi
 
           RES_DIR="app/src/main/res"
           FG_IMG="$RES_DIR/drawable/ic_launcher_foreground_img.png"
           mkdir -p "$RES_DIR/drawable"
 
-          convert -size 432x432 xc:"#14243E" \
+          "$IMG_CMD" -size 432x432 xc:"#14243E" \
             \( "$SRC" -resize 432x432 \) -gravity center -composite \
             -depth 8 "PNG32:$FG_IMG"
 
@@ -60,16 +66,17 @@ jobs:
             mkdir -p "$OUT_DIR"
             rm -f "$OUT_DIR/ic_launcher.webp" "$OUT_DIR/ic_launcher_round.webp"
 
-            convert "$FG_IMG" -resize "${SIZE}x${SIZE}" -depth 8 "PNG32:$OUT_DIR/ic_launcher.png"
-            convert "$OUT_DIR/ic_launcher.png" -alpha set \
+            "$IMG_CMD" "$FG_IMG" -resize "${SIZE}x${SIZE}" -depth 8 "PNG32:$OUT_DIR/ic_launcher.png"
+            "$IMG_CMD" "$OUT_DIR/ic_launcher.png" -alpha set \
               \( -size "${SIZE}x${SIZE}" xc:none -fill white -draw "roundrectangle 0,0 $((SIZE-1)),$((SIZE-1)) $((SIZE/2)),$((SIZE/2))" \) \
               -compose DstIn -composite -depth 8 "PNG32:$OUT_DIR/ic_launcher_round.png"
           done
 
-          echo "Generated all launcher icons from $SRC"
+          echo "Generated all launcher icons from $SRC using $IMG_CMD"
 
-      - name: Accept Android SDK licenses & install SDK 37
+      - name: Accept Android SDK licenses and install SDK 37
         run: |
+          set +o pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "Using SDK_ROOT=$SDK_ROOT"
           mkdir -p "$SDK_ROOT/licenses"
@@ -107,8 +114,8 @@ jobs:
             echo "ERROR: Permanent debug.keystore.base64 is missing! Refusing to generate a random keystore."
             exit 1
           fi
-          base64 -d debug.keystore.base64 > debug.keystore
-          ACTUAL_SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep "SHA1:" | awk '{print $2}')
+          tr -d '\r\n\t ' < debug.keystore.base64 | base64 -d > debug.keystore
+          ACTUAL_SHA1=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -m1 "SHA1:" | awk '{print $2}' | tr -d '\r\n ')
           EXPECTED_SHA1="6E:6A:5C:76:6B:76:EF:24:36:CB:8E:D1:79:2D:33:2F:74:22:9F:FD"
           echo "Debug Keystore SHA-1: $ACTUAL_SHA1"
           if [ "$ACTUAL_SHA1" != "$EXPECTED_SHA1" ]; then
@@ -124,7 +131,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon --stacktrace --max-workers=2 -Dorg.gradle.jvmargs="-Xmx2560m -Dfile.encoding=UTF-8"
+        run: ./gradlew assembleDebug --no-daemon --no-configuration-cache --stacktrace --max-workers=2 -Dorg.gradle.jvmargs="-Xmx2560m -Dfile.encoding=UTF-8"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
