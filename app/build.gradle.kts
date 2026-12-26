@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.nepalbaburkhata.krmxvp"
     minSdk = 24
     targetSdk = 37
-    versionCode = 5
-    versionName = "1.4"
+    versionCode = 0
+    versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
