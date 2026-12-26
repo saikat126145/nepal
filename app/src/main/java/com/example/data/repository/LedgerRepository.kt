@@ -12,7 +12,8 @@ class LedgerRepository(
     private val ledgerDao: LedgerDao,
     private val settingsPreferences: SettingsPreferences,
 ) {
-    val entriesFlow: Flow<List<LedgerEntry>> = ledgerDao.observeAllEntries()
+    val entriesFlow: Flow<List<LedgerEntry>> = ledgerDao.observeActiveEntries()
+    val trashedEntriesFlow: Flow<List<LedgerEntry>> = ledgerDao.observeTrashedEntries()
     val settingsFlow: Flow<AppSettings> = settingsPreferences.settingsFlow
 
     suspend fun seedInitialDataIfNeeded() {
@@ -64,18 +65,35 @@ class LedgerRepository(
         ledgerDao.update(entry)
     }
 
+    /** Moves entry safely into the Recycle Bin instead of permanently deleting it. */
     suspend fun deleteEntry(id: String) {
-        ledgerDao.deleteById(id)
+        ledgerDao.softDeleteById(id, System.currentTimeMillis())
     }
 
+    /** Moves all active entries safely into the Recycle Bin. */
     suspend fun clearAllEntries() {
-        ledgerDao.deleteAll()
+        ledgerDao.softDeleteAllActive(System.currentTimeMillis())
+    }
+
+    /** Restores a Recycle Bin entry back into the active ledger. */
+    suspend fun restoreFromTrash(id: String) {
+        ledgerDao.restoreFromTrashById(id)
+    }
+
+    /** Permanently deletes a single entry from the database. */
+    suspend fun permanentlyDeleteEntry(id: String) {
+        ledgerDao.permanentlyDeleteById(id)
+    }
+
+    /** Permanently removes all entries currently inside the Recycle Bin. */
+    suspend fun emptyRecycleBin() {
+        ledgerDao.emptyTrash()
     }
 
     suspend fun replaceAllFromJson(json: String): Int {
-        val parsed = LedgerJsonCodec.fromJson(json)
-        ledgerDao.replaceAll(parsed)
-        return parsed.size
+        val parsed = LedgerJsonCodec.parseBackup(json)
+        ledgerDao.replaceAll(parsed.allEntries)
+        return parsed.activeEntries.size
     }
 
     suspend fun exportAllToJson(): String {
@@ -103,8 +121,11 @@ class LedgerRepository(
     suspend fun setLastDriveBackupMillis(millis: Long) =
         settingsPreferences.setLastDriveBackupMillis(millis)
 
-    suspend fun setLocalBackupFolder(uriString: String, displayName: String) =
-        settingsPreferences.setLocalBackupFolder(uriString, displayName)
+    suspend fun setLocalBackupFolder(
+        uriString: String,
+        displayName: String,
+        subfolderName: String,
+    ) = settingsPreferences.setLocalBackupFolder(uriString, displayName, subfolderName)
 
     suspend fun setLastLocalBackupMillis(millis: Long) =
         settingsPreferences.setLastLocalBackupMillis(millis)

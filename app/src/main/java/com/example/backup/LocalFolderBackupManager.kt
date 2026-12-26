@@ -10,17 +10,35 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.FileOutputStream
 
+data class LocalBackupReadResult(
+    val rawJson: String,
+    val sourceLabel: String,
+    val lastModifiedMillis: Long,
+)
+
 /**
- * Manages a single auto-updating JSON backup file inside a user-selected SAF folder
- * (`ACTION_OPEN_DOCUMENT_TREE`). Uses pure Android DocumentsContract APIs with zero
- * broad storage permissions and zero duplicate timestamped files.
+ * Manages a single auto-updating JSON backup file inside a user-named subfolder
+ * (default: `Nepal Babur Khata Backup`) of the selected SAF folder (`ACTION_OPEN_DOCUMENT_TREE`).
+ * Uses pure Android DocumentsContract APIs with zero broad storage permissions and zero duplicates.
  */
 object LocalFolderBackupManager {
 
+    const val DEFAULT_SUBFOLDER_NAME = "Nepal Babur Khata Backup"
     const val BACKUP_FILE_NAME = "nepal_babur_khata_backup.json"
     private const val BACKUP_MIME_TYPE = "application/json"
 
     private val writeMutex = Mutex()
+
+    /**
+     * Strips filesystem-invalid characters and collapses excess whitespace from a custom folder name.
+     */
+    fun sanitizeFolderName(raw: String): String {
+        return raw
+            .replace(Regex("[/\\\\:*?\"<>|\\r\\n\\t]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trimEnd('.')
+    }
 
     /**
      * Takes persistent read/write access on the selected folder tree URI.
@@ -47,9 +65,23 @@ object LocalFolderBackupManager {
     }
 
     /**
-     * Resolves a human-readable folder name for display in Settings.
+     * Resolves a human-readable folder path label showing the custom backup subfolder.
      */
-    fun resolveFolderDisplayName(context: Context, treeUri: Uri): String {
+    fun resolveFolderDisplayName(
+        context: Context,
+        treeUri: Uri,
+        subfolderName: String = DEFAULT_SUBFOLDER_NAME,
+    ): String {
+        val cleanSub = sanitizeFolderName(subfolderName).ifBlank { DEFAULT_SUBFOLDER_NAME }
+        val baseName = resolveSingleDocumentName(context, treeUri)
+        return if (baseName.equals(cleanSub, ignoreCase = true)) {
+            baseName
+        } else {
+            "$baseName / $cleanSub"
+        }
+    }
+
+    private fun resolveSingleDocumentName(context: Context, treeUri: Uri): String {
         val queried = runCatching {
             val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
             val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
@@ -70,66 +102,187 @@ object LocalFolderBackupManager {
             DocumentsContract.getTreeDocumentId(treeUri)
                 .substringAfterLast(':')
                 .substringAfterLast('/')
-                .ifBlank { "Backup Folder" }
-        }.getOrDefault("Backup Folder")
+                .ifBlank { "Selected Folder" }
+        }.getOrDefault("Selected Folder")
     }
 
     /**
-     * Creates (on first write) or overwrites the single `nepal_babur_khata_backup.json` file
-     * inside [treeUri]. Protected by a Mutex so rapid ledger edits never create duplicates.
+     * Ensures [subfolderName] exists inside [treeUri] (unless [treeUri] itself already has that name),
+     * then creates or overwrites the single `nepal_babur_khata_backup.json` file inside it.
      */
     suspend fun writeBackupJson(
         context: Context,
         treeUri: Uri,
         jsonPayload: String,
+        subfolderName: String = DEFAULT_SUBFOLDER_NAME,
     ): Result<Long> = withContext(Dispatchers.IO) {
         writeMutex.withLock {
             runCatching {
-                val resolver = context.contentResolver
                 if (!hasWritePermission(context, treeUri)) {
                     throw SecurityException("Folder write permission missing or revoked")
                 }
 
-                val targetUri = findExistingBackupFileUri(context, treeUri)
-                    ?: createBackupFile(context, treeUri)
-                    ?: throw IllegalStateException("Could not create $BACKUP_FILE_NAME in selected folder")
+                val cleanSub = sanitizeFolderName(subfolderName).ifBlank { DEFAULT_SUBFOLDER_NAME }
+                val targetFolderDocId = getOrCreateBackupSubfolderDocId(context, treeUri, cleanSub)
+                val targetFileUri = findBackupFileUriInFolder(context, treeUri, targetFolderDocId)
+                    ?: createBackupFileInFolder(context, treeUri, targetFolderDocId)
+                    ?: throw IllegalStateException("Could not create $BACKUP_FILE_NAME in $cleanSub")
 
                 val bytes = jsonPayload.toByteArray(Charsets.UTF_8)
-                writeBytesTruncated(context, targetUri, bytes)
+                writeBytesTruncated(context, targetFileUri, bytes)
                 System.currentTimeMillis()
             }
         }
     }
 
     /**
-     * Reads the single `nepal_babur_khata_backup.json` file directly from [treeUri], if present.
+     * Reads `<subfolderName>/nepal_babur_khata_backup.json` inside [treeUri],
+     * falling back to `Nepal Babur Khata Backup` and then the root of [treeUri].
      */
-    suspend fun readBackupJson(context: Context, treeUri: Uri): Result<String> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val targetUri = findExistingBackupFileUri(context, treeUri)
-                    ?: throw IllegalStateException("$BACKUP_FILE_NAME not found in selected folder")
-                context.contentResolver.openInputStream(targetUri)?.bufferedReader(Charsets.UTF_8)?.use {
-                    it.readText()
-                } ?: throw IllegalStateException("Could not read $BACKUP_FILE_NAME")
+    suspend fun readBackupJson(
+        context: Context,
+        treeUri: Uri,
+        subfolderName: String = DEFAULT_SUBFOLDER_NAME,
+    ): Result<LocalBackupReadResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!hasWritePermission(context, treeUri)) {
+                throw SecurityException("Folder permission missing or revoked")
             }
+
+            val cleanSub = sanitizeFolderName(subfolderName).ifBlank { DEFAULT_SUBFOLDER_NAME }
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val rootName = resolveSingleDocumentName(context, treeUri)
+            val isAlreadySubfolder = rootName.equals(cleanSub, ignoreCase = true)
+
+            var foundUri: Uri? = null
+            var sourceLabel = "$cleanSub/$BACKUP_FILE_NAME"
+
+            if (isAlreadySubfolder) {
+                foundUri = findBackupFileUriInFolder(context, treeUri, rootDocId)
+                sourceLabel = "$rootName/$BACKUP_FILE_NAME"
+            } else {
+                // 1. User's custom subfolder name
+                val subDocId = findChildFolderDocId(context, treeUri, rootDocId, cleanSub)
+                if (subDocId != null) {
+                    foundUri = findBackupFileUriInFolder(context, treeUri, subDocId)
+                    if (foundUri != null) {
+                        sourceLabel = "$cleanSub/$BACKUP_FILE_NAME"
+                    }
+                }
+                // 2. Default subfolder fallback (if custom name changed)
+                if (foundUri == null && !cleanSub.equals(DEFAULT_SUBFOLDER_NAME, ignoreCase = true)) {
+                    val defaultDocId = findChildFolderDocId(context, treeUri, rootDocId, DEFAULT_SUBFOLDER_NAME)
+                    if (defaultDocId != null) {
+                        foundUri = findBackupFileUriInFolder(context, treeUri, defaultDocId)
+                        if (foundUri != null) {
+                            sourceLabel = "$DEFAULT_SUBFOLDER_NAME/$BACKUP_FILE_NAME"
+                        }
+                    }
+                }
+                // 3. Root of saved folder fallback
+                if (foundUri == null) {
+                    foundUri = findBackupFileUriInFolder(context, treeUri, rootDocId)
+                    if (foundUri != null) {
+                        sourceLabel = "$rootName/$BACKUP_FILE_NAME"
+                    }
+                }
+            }
+
+            val targetUri = foundUri
+                ?: throw IllegalStateException("$BACKUP_FILE_NAME not found in $cleanSub")
+
+            val lastModified = queryLastModified(context, targetUri)
+            val text = context.contentResolver.openInputStream(targetUri)
+                ?.bufferedReader(Charsets.UTF_8)
+                ?.use { it.readText() }
+                ?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("$BACKUP_FILE_NAME is empty")
+
+            LocalBackupReadResult(
+                rawJson = text,
+                sourceLabel = sourceLabel,
+                lastModifiedMillis = lastModified,
+            )
+        }
+    }
+
+    private fun getOrCreateBackupSubfolderDocId(
+        context: Context,
+        treeUri: Uri,
+        subfolderName: String,
+    ): String {
+        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val rootName = resolveSingleDocumentName(context, treeUri)
+        if (rootName.equals(subfolderName, ignoreCase = true)) {
+            return rootDocId
         }
 
-    /**
-     * Returns the document URI of `nepal_babur_khata_backup.json` inside [treeUri], if it exists.
-     */
-    fun findExistingBackupFileUri(context: Context, treeUri: Uri): Uri? {
+        val existingDocId = findChildFolderDocId(context, treeUri, rootDocId, subfolderName)
+        if (existingDocId != null) {
+            return existingDocId
+        }
+
+        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+        val createdUri = DocumentsContract.createDocument(
+            context.contentResolver,
+            parentDocUri,
+            DocumentsContract.Document.MIME_TYPE_DIR,
+            subfolderName,
+        ) ?: throw IllegalStateException("Could not create subfolder $subfolderName")
+
+        return DocumentsContract.getDocumentId(createdUri)
+    }
+
+    private fun findChildFolderDocId(
+        context: Context,
+        treeUri: Uri,
+        parentDocId: String,
+        targetFolderName: String,
+    ): String? {
         return runCatching {
-            val resolver = context.contentResolver
-            val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
-            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+            )
+            var caseInsensitiveMatch: String? = null
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+                    if (mime != DocumentsContract.Document.MIME_TYPE_DIR) continue
+                    val docId = if (idIdx >= 0) cursor.getString(idIdx).orEmpty() else ""
+                    val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                    if (docId.isBlank()) continue
+                    if (name == targetFolderName) {
+                        return@use docId
+                    }
+                    if (caseInsensitiveMatch == null && name.equals(targetFolderName, ignoreCase = true)) {
+                        caseInsensitiveMatch = docId
+                    }
+                }
+                caseInsensitiveMatch
+            }
+        }.getOrNull()
+    }
+
+    private fun findBackupFileUriInFolder(
+        context: Context,
+        treeUri: Uri,
+        folderDocId: String,
+    ): Uri? {
+        return runCatching {
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, folderDocId)
             val projection = arrayOf(
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                 DocumentsContract.Document.COLUMN_MIME_TYPE,
             )
             var caseInsensitiveMatchId: String? = null
-            resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
                 val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                 val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                 val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
@@ -151,9 +304,12 @@ object LocalFolderBackupManager {
         }.getOrNull()
     }
 
-    private fun createBackupFile(context: Context, treeUri: Uri): Uri? {
-        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+    private fun createBackupFileInFolder(
+        context: Context,
+        treeUri: Uri,
+        folderDocId: String,
+    ): Uri? {
+        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, folderDocId)
         return DocumentsContract.createDocument(
             context.contentResolver,
             parentDocUri,
@@ -162,9 +318,22 @@ object LocalFolderBackupManager {
         )
     }
 
+    private fun queryLastModified(context: Context, docUri: Uri): Long {
+        return runCatching {
+            context.contentResolver.query(
+                docUri,
+                arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0) else 0L
+            } ?: 0L
+        }.getOrDefault(0L)
+    }
+
     private fun writeBytesTruncated(context: Context, docUri: Uri, bytes: ByteArray) {
         val resolver = context.contentResolver
-        // Try ParcelFileDescriptor with truncate mode first so shorter JSON overwrites cleanly.
         val wroteViaPfd = runCatching {
             val pfd = resolver.openFileDescriptor(docUri, "wt")
                 ?: resolver.openFileDescriptor(docUri, "rwt")
@@ -183,7 +352,6 @@ object LocalFolderBackupManager {
 
         if (wroteViaPfd) return
 
-        // Fallback for virtual/cloud SAF providers that only expose streams.
         val stream = runCatching { resolver.openOutputStream(docUri, "wt") }.getOrNull()
             ?: runCatching { resolver.openOutputStream(docUri, "rwt") }.getOrNull()
             ?: resolver.openOutputStream(docUri, "w")

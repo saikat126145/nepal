@@ -36,6 +36,8 @@ import com.example.auth.GoogleDriveBackupManager
 import com.example.export.ExportResult
 import com.example.export.ReportExporter
 import com.example.ui.components.AnimatedSplashOverlay
+import com.example.ui.components.BackupRestoreConfirmDialog
+import com.example.ui.components.CreateBackupFolderDialog
 import com.example.ui.components.ExportReadyDialog
 import com.example.ui.components.PlayStoreUpdateDialog
 import com.example.ui.screens.IndividualReportScreen
@@ -207,8 +209,39 @@ class MainActivity : FragmentActivity() {
                                     Toast.makeText(context, state.strings.toastLocalFolderError, Toast.LENGTH_SHORT).show()
                                 }
                             }
+                            is KhataUiEvent.LaunchJsonFilePicker -> {
+                                khataViewModel.markLaunchingExternalActivity()
+                                jsonOpenLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            }
                         }
                     }
+                }
+
+                if (state.pendingBackupFolderUri != null) {
+                    CreateBackupFolderDialog(
+                        strings = state.strings,
+                        initialName = state.settings.localBackupSubfolderName
+                            .ifBlank { com.example.backup.LocalFolderBackupManager.DEFAULT_SUBFOLDER_NAME },
+                        onCreate = khataViewModel::confirmCreateBackupFolder,
+                        onDismiss = khataViewModel::dismissCreateBackupFolder,
+                    )
+                }
+
+                state.pendingRestorePreview?.let { preview ->
+                    BackupRestoreConfirmDialog(
+                        preview = preview,
+                        strings = state.strings,
+                        onConfirm = khataViewModel::confirmPendingRestore,
+                        onPickDifferentFile = if (!preview.isFromDrive) {
+                            {
+                                khataViewModel.markLaunchingExternalActivity()
+                                jsonOpenLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            }
+                        } else {
+                            null
+                        },
+                        onDismiss = khataViewModel::dismissPendingRestore,
+                    )
                 }
 
                 LaunchedEffect("update_check") {
@@ -383,10 +416,14 @@ class MainActivity : FragmentActivity() {
                                 onRestoreFromDrive = { act -> khataViewModel.authorizeDriveAndRestore(act) },
                                 onExportJsonBackup = khataViewModel::exportLocalJsonBackup,
                                 onSelectBackupFolder = khataViewModel::requestSelectBackupFolder,
+                                onRestoreFromLocalAuto = khataViewModel::restoreFromLocalFolderOrPick,
                                 onPickJsonRestoreFile = {
                                     khataViewModel.markLaunchingExternalActivity()
                                     jsonOpenLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                 },
+                                onRestoreFromTrash = khataViewModel::restoreEntryFromTrash,
+                                onPermanentDeleteEntry = khataViewModel::permanentlyDeleteEntry,
+                                onEmptyRecycleBin = khataViewModel::emptyRecycleBin,
                                 onClearAllData = khataViewModel::clearAllData,
                                 onTogglePinLock = khataViewModel::setPinLockEnabled,
                                 onToggleFingerprint = khataViewModel::setFingerprintEnabled,

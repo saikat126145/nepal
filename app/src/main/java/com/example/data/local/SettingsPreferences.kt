@@ -38,6 +38,7 @@ data class AppSettings(
     val hasRecoverySet: Boolean = false,
     val localBackupFolderUri: String = "",
     val localBackupFolderName: String = "",
+    val localBackupSubfolderName: String = "Nepal Babur Khata Backup",
     val lastLocalBackupMillis: Long = 0L,
 )
 
@@ -62,6 +63,7 @@ class SettingsPreferences(private val context: Context) {
         val RECOVERY_SALT = stringPreferencesKey("recovery_salt")
         val LOCAL_BACKUP_FOLDER_URI = stringPreferencesKey("local_backup_folder_uri")
         val LOCAL_BACKUP_FOLDER_NAME = stringPreferencesKey("local_backup_folder_name")
+        val LOCAL_BACKUP_SUBFOLDER_NAME = stringPreferencesKey("local_backup_subfolder_name")
         val LAST_LOCAL_BACKUP = longPreferencesKey("last_local_backup")
     }
 
@@ -84,6 +86,9 @@ class SettingsPreferences(private val context: Context) {
             hasRecoverySet = hasRecovery,
             localBackupFolderUri = prefs[Keys.LOCAL_BACKUP_FOLDER_URI] ?: "",
             localBackupFolderName = prefs[Keys.LOCAL_BACKUP_FOLDER_NAME] ?: "",
+            localBackupSubfolderName = prefs[Keys.LOCAL_BACKUP_SUBFOLDER_NAME]
+                ?.takeIf { it.isNotBlank() }
+                ?: "Nepal Babur Khata Backup",
             lastLocalBackupMillis = prefs[Keys.LAST_LOCAL_BACKUP] ?: 0L,
         )
     }
@@ -125,10 +130,15 @@ class SettingsPreferences(private val context: Context) {
         context.settingsDataStore.edit { it[Keys.LAST_DRIVE_BACKUP] = millis }
     }
 
-    suspend fun setLocalBackupFolder(uriString: String, displayName: String) {
+    suspend fun setLocalBackupFolder(
+        uriString: String,
+        displayName: String,
+        subfolderName: String,
+    ) {
         context.settingsDataStore.edit {
             it[Keys.LOCAL_BACKUP_FOLDER_URI] = uriString
             it[Keys.LOCAL_BACKUP_FOLDER_NAME] = displayName
+            it[Keys.LOCAL_BACKUP_SUBFOLDER_NAME] = subfolderName
         }
     }
 

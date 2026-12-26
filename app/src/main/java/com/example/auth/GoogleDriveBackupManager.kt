@@ -34,9 +34,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+data class DriveBackupReadResult(
+    val rawJson: String,
+    val sourceLabel: String,
+    val modifiedTimeMillis: Long,
+)
 
 data class GoogleAccountInfo(
     val email: String,
@@ -546,14 +555,15 @@ class GoogleDriveBackupManager {
     }
 
     /**
-     * Restores the single JSON backup file from the visible `Nepal Babur Khata Backup` folder.
+     * Restores the single JSON backup file from the visible `Nepal Babur Khata Backup` folder
+     * along with its modified timestamp so the UI can show a confirmation dialog first.
      */
-    suspend fun restoreJsonFromDrive(context: Context, accessToken: String): Result<String> =
+    suspend fun restoreJsonFromDrive(context: Context, accessToken: String): Result<DriveBackupReadResult> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val folderId = findBackupFolderId(accessToken)
-                val fileId = (folderId?.let { findBackupFileId(accessToken, it) })
-                    ?: findBackupFileId(accessToken, null)
+                val fileInfo = (folderId?.let { findBackupFileInfo(accessToken, it) })
+                    ?: findBackupFileInfo(accessToken, null)
                     ?: throw IllegalStateException(
                         "No $BACKUP_FILE_NAME found in Google Drive folder '$DRIVE_BACKUP_FOLDER_NAME'"
                     )
@@ -566,19 +576,63 @@ class GoogleDriveBackupManager {
                 }
 
                 val request = Request.Builder()
-                    .url("$DRIVE_FILES_URL/$fileId?alt=media")
+                    .url("$DRIVE_FILES_URL/${fileInfo.id}?alt=media")
                     .header("Authorization", "Bearer $accessToken")
                     .get()
                     .build()
 
-                httpClient.newCall(request).execute().use { response ->
+                val rawJson = httpClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         throw IllegalStateException("Drive download failed (${response.code})")
                     }
-                    response.body?.string()
+                    response.body?.string()?.takeIf { it.isNotBlank() }
                         ?: throw IllegalStateException("Empty backup response from Drive")
                 }
+
+                DriveBackupReadResult(
+                    rawJson = rawJson,
+                    sourceLabel = "$DRIVE_BACKUP_FOLDER_NAME/$BACKUP_FILE_NAME",
+                    modifiedTimeMillis = fileInfo.modifiedTimeMillis,
+                )
             }
+        }
+
+    /**
+     * Quickly checks whether a backup file exists in Drive and returns its metadata+payload if present,
+     * returning null silently if no backup exists yet (used for fresh-login auto-prompt).
+     */
+    suspend fun fetchBackupIfExists(context: Context, accessToken: String): DriveBackupReadResult? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val folderId = findBackupFolderId(accessToken)
+                val fileInfo = (folderId?.let { findBackupFileInfo(accessToken, it) })
+                    ?: findBackupFileInfo(accessToken, null)
+                    ?: return@runCatching null
+
+                if (folderId != null) {
+                    context.getSharedPreferences(OAUTH_PREFS, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(KEY_DRIVE_FOLDER_ID, folderId)
+                        .apply()
+                }
+
+                val request = Request.Builder()
+                    .url("$DRIVE_FILES_URL/${fileInfo.id}?alt=media")
+                    .header("Authorization", "Bearer $accessToken")
+                    .get()
+                    .build()
+
+                val rawJson = httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@runCatching null
+                    response.body?.string()?.takeIf { it.isNotBlank() } ?: return@runCatching null
+                }
+
+                DriveBackupReadResult(
+                    rawJson = rawJson,
+                    sourceLabel = "$DRIVE_BACKUP_FOLDER_NAME/$BACKUP_FILE_NAME",
+                    modifiedTimeMillis = fileInfo.modifiedTimeMillis,
+                )
+            }.getOrNull()
         }
 
     private fun clearCachedFolderId(context: Context) {
@@ -659,7 +713,15 @@ class GoogleDriveBackupManager {
         }
     }
 
-    private fun findBackupFileId(accessToken: String, folderId: String?): String? {
+    private data class DriveBackupFileInfo(
+        val id: String,
+        val modifiedTimeMillis: Long,
+    )
+
+    private fun findBackupFileId(accessToken: String, folderId: String?): String? =
+        findBackupFileInfo(accessToken, folderId)?.id
+
+    private fun findBackupFileInfo(accessToken: String, folderId: String?): DriveBackupFileInfo? {
         val rawQuery = buildString {
             append("name = '$BACKUP_FILE_NAME' and trashed = false")
             if (!folderId.isNullOrBlank()) {
@@ -683,8 +745,31 @@ class GoogleDriveBackupManager {
             val json = JSONObject(body)
             val files = json.optJSONArray("files") ?: return null
             if (files.length() == 0) return null
-            return files.optJSONObject(0)?.optString("id")?.takeIf { it.isNotBlank() }
+            val first = files.optJSONObject(0) ?: return null
+            val id = first.optString("id").takeIf { it.isNotBlank() } ?: return null
+            val modStr = first.optString("modifiedTime", "")
+            return DriveBackupFileInfo(
+                id = id,
+                modifiedTimeMillis = parseRfc3339Millis(modStr),
+            )
         }
+    }
+
+    private fun parseRfc3339Millis(raw: String): Long {
+        if (raw.isBlank()) return 0L
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+        )
+        for (pattern in patterns) {
+            val parsed = runCatching {
+                SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }.parse(raw)?.time
+            }.getOrNull()
+            if (parsed != null && parsed > 0L) return parsed
+        }
+        return 0L
     }
 
     @Suppress("DEPRECATION")
