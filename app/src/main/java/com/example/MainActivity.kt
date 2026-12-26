@@ -421,9 +421,6 @@ class MainActivity : FragmentActivity() {
                                     khataViewModel.markLaunchingExternalActivity()
                                     jsonOpenLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                 },
-                                onRestoreFromTrash = khataViewModel::restoreEntryFromTrash,
-                                onPermanentDeleteEntry = khataViewModel::permanentlyDeleteEntry,
-                                onEmptyRecycleBin = khataViewModel::emptyRecycleBin,
                                 onClearAllData = khataViewModel::clearAllData,
                                 onTogglePinLock = khataViewModel::setPinLockEnabled,
                                 onToggleFingerprint = khataViewModel::setFingerprintEnabled,

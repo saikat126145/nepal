@@ -107,6 +107,51 @@ object LocalFolderBackupManager {
     }
 
     /**
+     * Ensures [subfolderName] exists inside [treeUri], reads any existing `nepal_babur_khata_backup.json`
+     * inside it, merges [localEntries] into the existing backup entries (so locally deleted entries remain
+     * safely preserved in the backup while added/edited entries are updated), and writes the merged JSON back.
+     */
+    suspend fun writeMergedBackupJson(
+        context: Context,
+        treeUri: Uri,
+        localEntries: List<com.example.data.model.LedgerEntry>,
+        subfolderName: String = DEFAULT_SUBFOLDER_NAME,
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        writeMutex.withLock {
+            runCatching {
+                if (!hasWritePermission(context, treeUri)) {
+                    throw SecurityException("Folder write permission missing or revoked")
+                }
+
+                val cleanSub = sanitizeFolderName(subfolderName).ifBlank { DEFAULT_SUBFOLDER_NAME }
+                val targetFolderDocId = getOrCreateBackupSubfolderDocId(context, treeUri, cleanSub)
+                val existingUri = findBackupFileUriInFolder(context, treeUri, targetFolderDocId)
+
+                val existingRawJson = existingUri?.let { uri ->
+                    context.contentResolver.openInputStream(uri)
+                        ?.bufferedReader(Charsets.UTF_8)
+                        ?.use { it.readText() }
+                        ?.takeIf { it.isNotBlank() }
+                }
+
+                val now = System.currentTimeMillis()
+                val mergedJson = com.example.data.model.LedgerJsonCodec.mergeAndSerialize(
+                    existingBackupRawJson = existingRawJson,
+                    localEntries = localEntries,
+                    updatedAtMillis = now,
+                )
+
+                val targetFileUri = existingUri
+                    ?: createBackupFileInFolder(context, treeUri, targetFolderDocId)
+                    ?: throw IllegalStateException("Could not create $BACKUP_FILE_NAME in $cleanSub")
+
+                writeBytesTruncated(context, targetFileUri, mergedJson.toByteArray(Charsets.UTF_8))
+                now
+            }
+        }
+    }
+
+    /**
      * Ensures [subfolderName] exists inside [treeUri] (unless [treeUri] itself already has that name),
      * then creates or overwrites the single `nepal_babur_khata_backup.json` file inside it.
      */

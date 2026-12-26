@@ -492,6 +492,49 @@ class GoogleDriveBackupManager {
     }
 
     /**
+     * Downloads any existing `nepal_babur_khata_backup.json` inside `Nepal Babur Khata Backup`,
+     * merges [localEntries] into it (preserving entries that were deleted locally while adding/updating
+     * new or edited entries), and updates that same single JSON file on Google Drive.
+     */
+    suspend fun backupMergedEntriesToDrive(
+        context: Context,
+        accessToken: String,
+        localEntries: List<com.example.data.model.LedgerEntry>,
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        runCatching {
+            val folderId = getOrCreateBackupFolderId(context, accessToken)
+            val existingFileId = findBackupFileId(accessToken, folderId)
+
+            val existingRawJson: String? = if (existingFileId != null) {
+                val downloadReq = Request.Builder()
+                    .url("$DRIVE_FILES_URL/$existingFileId?alt=media")
+                    .header("Authorization", "Bearer $accessToken")
+                    .get()
+                    .build()
+                httpClient.newCall(downloadReq).execute().use { response ->
+                    when {
+                        response.isSuccessful -> response.body?.string()?.takeIf { it.isNotBlank() }
+                        response.code == 404 -> null
+                        else -> throw IllegalStateException("Drive read before merge failed (${response.code})")
+                    }
+                }
+            } else {
+                null
+            }
+
+            val now = System.currentTimeMillis()
+            val mergedJson = com.example.data.model.LedgerJsonCodec.mergeAndSerialize(
+                existingBackupRawJson = existingRawJson,
+                localEntries = localEntries,
+                updatedAtMillis = now,
+            )
+
+            uploadJsonPayloadToDrive(context, accessToken, folderId, existingFileId, mergedJson)
+            now
+        }
+    }
+
+    /**
      * Uploads strictly ONE JSON backup file (`nepal_babur_khata_backup.json`) into the visible
      * Google Drive folder `Nepal Babur Khata Backup`. Overwrites the same file on every update.
      */
@@ -503,54 +546,64 @@ class GoogleDriveBackupManager {
         runCatching {
             val folderId = getOrCreateBackupFolderId(context, accessToken)
             val existingFileId = findBackupFileId(accessToken, folderId)
-            val boundary = "khata_boundary_${System.currentTimeMillis()}"
-
-            val metadataObj = JSONObject().apply {
-                put("name", BACKUP_FILE_NAME)
-                put("mimeType", "application/json")
-                if (existingFileId == null) {
-                    put("parents", JSONArray().put(folderId))
-                }
-            }
-
-            val bodyString = buildString {
-                append("--$boundary\r\n")
-                append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
-                append(metadataObj.toString())
-                append("\r\n--$boundary\r\n")
-                append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
-                append(jsonPayload)
-                append("\r\n--$boundary--")
-            }
-
-            val mediaType = "multipart/related; boundary=$boundary".toMediaType()
-            val requestBody = bodyString.toRequestBody(mediaType)
-
-            val requestBuilder = Request.Builder()
-                .header("Authorization", "Bearer $accessToken")
-
-            val request = if (existingFileId != null) {
-                requestBuilder
-                    .url("$DRIVE_UPLOAD_URL/$existingFileId?uploadType=multipart")
-                    .patch(requestBody)
-                    .build()
-            } else {
-                requestBuilder
-                    .url("$DRIVE_UPLOAD_URL?uploadType=multipart")
-                    .post(requestBody)
-                    .build()
-            }
-
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    val errMsg = response.body?.string()?.take(200) ?: "HTTP ${response.code}"
-                    if (response.code == 404 && existingFileId != null) {
-                        clearCachedFolderId(context)
-                    }
-                    throw IllegalStateException("Drive upload failed (${response.code}): $errMsg")
-                }
-            }
+            uploadJsonPayloadToDrive(context, accessToken, folderId, existingFileId, jsonPayload)
             System.currentTimeMillis()
+        }
+    }
+
+    private fun uploadJsonPayloadToDrive(
+        context: Context,
+        accessToken: String,
+        folderId: String,
+        existingFileId: String?,
+        jsonPayload: String,
+    ) {
+        val boundary = "khata_boundary_${System.currentTimeMillis()}"
+
+        val metadataObj = JSONObject().apply {
+            put("name", BACKUP_FILE_NAME)
+            put("mimeType", "application/json")
+            if (existingFileId == null) {
+                put("parents", JSONArray().put(folderId))
+            }
+        }
+
+        val bodyString = buildString {
+            append("--$boundary\r\n")
+            append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
+            append(metadataObj.toString())
+            append("\r\n--$boundary\r\n")
+            append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
+            append(jsonPayload)
+            append("\r\n--$boundary--")
+        }
+
+        val mediaType = "multipart/related; boundary=$boundary".toMediaType()
+        val requestBody = bodyString.toRequestBody(mediaType)
+
+        val requestBuilder = Request.Builder()
+            .header("Authorization", "Bearer $accessToken")
+
+        val request = if (existingFileId != null) {
+            requestBuilder
+                .url("$DRIVE_UPLOAD_URL/$existingFileId?uploadType=multipart")
+                .patch(requestBody)
+                .build()
+        } else {
+            requestBuilder
+                .url("$DRIVE_UPLOAD_URL?uploadType=multipart")
+                .post(requestBody)
+                .build()
+        }
+
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                val errMsg = response.body?.string()?.take(200) ?: "HTTP ${response.code}"
+                if (response.code == 404 && existingFileId != null) {
+                    clearCachedFolderId(context)
+                }
+                throw IllegalStateException("Drive upload failed (${response.code}): $errMsg")
+            }
         }
     }
 

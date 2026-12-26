@@ -33,7 +33,6 @@ import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.FolderOpen
@@ -71,7 +70,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.components.RecycleBinDialog
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.BlueBorder
 import com.example.ui.theme.BluePrimary
@@ -105,9 +103,6 @@ fun SettingsScreen(
     onSelectBackupFolder: () -> Unit,
     onRestoreFromLocalAuto: () -> Unit,
     onPickJsonRestoreFile: () -> Unit,
-    onRestoreFromTrash: (String) -> Unit,
-    onPermanentDeleteEntry: (String) -> Unit,
-    onEmptyRecycleBin: () -> Unit,
     onClearAllData: () -> Unit,
     onTogglePinLock: (Boolean) -> Unit,
     onToggleFingerprint: (Boolean) -> Unit,
@@ -123,20 +118,8 @@ fun SettingsScreen(
     val activity = context as? Activity
 
     var showClearConfirm by remember { mutableStateOf(false) }
-    var showRecycleBin by remember { mutableStateOf(false) }
     var pinSetupMode by remember { mutableStateOf<PinSetupMode?>(null) }
     var showRecoverySetup by remember { mutableStateOf(false) }
-
-    if (showRecycleBin) {
-        RecycleBinDialog(
-            trashedEntries = state.trashedEntries,
-            strings = s,
-            onRestoreEntry = onRestoreFromTrash,
-            onPermanentDeleteEntry = onPermanentDeleteEntry,
-            onEmptyRecycleBin = onEmptyRecycleBin,
-            onDismiss = { showRecycleBin = false },
-        )
-    }
 
     pinSetupMode?.let { mode ->
         PinSetupDialog(
@@ -815,35 +798,6 @@ fun SettingsScreen(
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                 }
-                            }
-
-                            // Recycle Bin (Safe Delete)
-                            OutlinedButton(
-                                onClick = { showRecycleBin = true },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("open_recycle_bin_button"),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (state.trashedEntries.isNotEmpty()) BlueBorder else SlateBorder,
-                                ),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.DeleteSweep,
-                                    contentDescription = null,
-                                    tint = RoyalNavy,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "${s.recycleBinTitle} (${state.trashedEntries.size})",
-                                    color = RoyalNavy,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center,
-                                )
                             }
 
                             Button(

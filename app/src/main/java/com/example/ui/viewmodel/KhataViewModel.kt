@@ -41,8 +41,7 @@ enum class ExportScopeMode { DAY, MONTH }
 
 data class BackupRestorePreview(
     val rawJson: String,
-    val activeCount: Int,
-    val trashedCount: Int,
+    val entryCount: Int,
     val backupDateLabel: String,
     val sourceLabel: String,
     val isFromDrive: Boolean,
@@ -59,7 +58,6 @@ sealed interface KhataUiEvent {
 
 data class KhataUiState(
     val entries: List<LedgerEntry> = emptyList(),
-    val trashedEntries: List<LedgerEntry> = emptyList(),
     val settings: AppSettings = AppSettings(),
     val strings: KhataStrings = I18n.bn,
     val mainFilterMode: MainFilterMode = MainFilterMode.ALL,
@@ -177,9 +175,8 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
             isSigningInFlow,
             isSyncingDriveFlow,
             driveStatusNoteFlow,
-            repository.trashedEntriesFlow,
-        ) { signingIn, syncing, note, trashed ->
-            AuthTrashBundle(signingIn, syncing, note, trashed)
+        ) { signingIn, syncing, note ->
+            Triple(signingIn, syncing, note)
         }
 
         val dialogBundleFlow = combine(
@@ -202,7 +199,6 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
         uiState = combine(coreFlow, uiControlsFlow, authStatusFlow, lockStatusFlow) { core, ctrl, auth, lock ->
             KhataUiState(
                 entries = core.entries,
-                trashedEntries = auth.trashedEntries,
                 settings = core.settings,
                 strings = I18n.of(core.settings.language),
                 mainFilterMode = core.mode,
@@ -214,9 +210,9 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
                 indRangeTab = ctrl.indRange,
                 showSettings = ctrl.showSettings,
                 showYearlyHisab = ctrl.showYearlyHisab,
-                isSigningIn = auth.signingIn,
-                isSyncingDrive = auth.syncing,
-                driveStatusNote = auth.statusNote,
+                isSigningIn = auth.first,
+                isSyncingDrive = auth.second,
+                driveStatusNote = auth.third,
                 isSettingsLoaded = lock.loaded,
                 isAppLocked = lock.locked,
                 pinErrorMessage = lock.pinError,
@@ -255,13 +251,6 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
         val indRange: IndRangeTab,
         val showSettings: Boolean,
         val showYearlyHisab: Boolean,
-    )
-
-    private data class AuthTrashBundle(
-        val signingIn: Boolean,
-        val syncing: Boolean,
-        val statusNote: String?,
-        val trashedEntries: List<LedgerEntry>,
     )
 
     private data class LockBundle(
@@ -486,45 +475,17 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteEntry(id: String) {
         viewModelScope.launch {
             repository.deleteEntry(id)
-            _events.tryEmit(KhataUiEvent.Toast(strings().toastMovedToTrash))
-            triggerAutoLocalFolderBackupIfConfigured()
-            triggerAutoDriveBackupIfEnabled()
-        }
-    }
-
-    fun restoreEntryFromTrash(id: String) {
-        viewModelScope.launch {
-            repository.restoreFromTrash(id)
-            _events.tryEmit(KhataUiEvent.Toast(strings().toastRestoredFromTrash))
-            triggerAutoLocalFolderBackupIfConfigured()
-            triggerAutoDriveBackupIfEnabled()
-        }
-    }
-
-    fun permanentlyDeleteEntry(id: String) {
-        viewModelScope.launch {
-            repository.permanentlyDeleteEntry(id)
-            _events.tryEmit(KhataUiEvent.Toast(strings().toastPermanentlyDeleted))
-            triggerAutoLocalFolderBackupIfConfigured()
-            triggerAutoDriveBackupIfEnabled()
-        }
-    }
-
-    fun emptyRecycleBin() {
-        viewModelScope.launch {
-            repository.emptyRecycleBin()
-            _events.tryEmit(KhataUiEvent.Toast(strings().toastTrashEmptied))
-            triggerAutoLocalFolderBackupIfConfigured()
-            triggerAutoDriveBackupIfEnabled()
+            _events.tryEmit(KhataUiEvent.Toast(strings().toastDeleted))
+            // Intentionally DO NOT auto-overwrite local or Google Drive JSON backups on delete,
+            // so the deleted entry remains safely preserved inside the backup files for direct restore.
         }
     }
 
     fun clearAllData() {
         viewModelScope.launch {
             repository.clearAllEntries()
-            _events.tryEmit(KhataUiEvent.Toast(strings().toastMovedToTrash))
-            triggerAutoLocalFolderBackupIfConfigured()
-            triggerAutoDriveBackupIfEnabled()
+            _events.tryEmit(KhataUiEvent.Toast(strings().toastAllCleared))
+            // Intentionally DO NOT auto-overwrite local or Google Drive JSON backups on clear-all.
         }
     }
 
@@ -560,8 +521,8 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
             val displayName = LocalFolderBackupManager.resolveFolderDisplayName(ctx, treeUri, cleanName)
             repository.setLocalBackupFolder(treeUri.toString(), displayName, cleanName)
 
-            val json = repository.exportAllToJson()
-            LocalFolderBackupManager.writeBackupJson(ctx, treeUri, json, cleanName)
+            val localEntries = repository.getAllEntriesOnce()
+            LocalFolderBackupManager.writeMergedBackupJson(ctx, treeUri, localEntries, cleanName)
                 .onSuccess { ts ->
                     repository.setLastLocalBackupMillis(ts)
                     _events.tryEmit(KhataUiEvent.Toast(strings().toastLocalFolderSelected))
@@ -577,7 +538,8 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Immediately overwrites `nepal_babur_khata_backup.json` inside the custom-named subfolder.
+     * Immediately merges current phone entries into `nepal_babur_khata_backup.json` inside the
+     * custom-named subfolder (preserving any entries previously deleted locally).
      * If no folder is selected yet (or permission was revoked), opens the native folder picker.
      */
     fun saveToLocalFolderNow() {
@@ -595,11 +557,11 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
                 _events.tryEmit(KhataUiEvent.LaunchLocalFolderPicker)
                 return@launch
             }
-            val json = repository.exportAllToJson()
-            LocalFolderBackupManager.writeBackupJson(
+            val localEntries = repository.getAllEntriesOnce()
+            LocalFolderBackupManager.writeMergedBackupJson(
                 ctx,
                 treeUri,
-                json,
+                localEntries,
                 snapshot.localBackupSubfolderName,
             )
                 .onSuccess { ts ->
@@ -619,11 +581,11 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
         if (uriStr.isBlank()) return
         val treeUri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return
         if (!LocalFolderBackupManager.hasWritePermission(ctx, treeUri)) return
-        val json = repository.exportAllToJson()
-        LocalFolderBackupManager.writeBackupJson(
+        val localEntries = repository.getAllEntriesOnce()
+        LocalFolderBackupManager.writeMergedBackupJson(
             ctx,
             treeUri,
-            json,
+            localEntries,
             snapshot.localBackupSubfolderName,
         )
             .onSuccess { ts ->
@@ -682,8 +644,7 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
                     val dateLabel = if (dateMillis > 0L) DateUtil.formatDateTime(dateMillis) else ""
                     pendingRestorePreviewFlow.value = BackupRestorePreview(
                         rawJson = readResult.rawJson,
-                        activeCount = parsed.activeEntries.size,
-                        trashedCount = parsed.trashedEntries.size,
+                        entryCount = parsed.entries.size,
                         backupDateLabel = dateLabel,
                         sourceLabel = readResult.sourceLabel,
                         isFromDrive = false,
@@ -706,10 +667,6 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
                 val toast = if (preview.isFromDrive) strings().toastDriveRestoreOk else strings().toastJsonRestored
                 driveStatusNoteFlow.value = if (preview.isFromDrive) toast else driveStatusNoteFlow.value
                 _events.tryEmit(KhataUiEvent.Toast(toast))
-                triggerAutoLocalFolderBackupIfConfigured()
-                if (!preview.isFromDrive) {
-                    triggerAutoDriveBackupIfEnabled()
-                }
             }.onFailure { err ->
                 _events.tryEmit(KhataUiEvent.Toast(err.message ?: strings().toastJsonError, isError = true))
             }
@@ -726,8 +683,6 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
                 repository.replaceAllFromJson(rawJson)
             }.onSuccess {
                 _events.tryEmit(KhataUiEvent.Toast(strings().toastJsonRestored))
-                triggerAutoLocalFolderBackupIfConfigured()
-                triggerAutoDriveBackupIfEnabled()
             }.onFailure {
                 _events.tryEmit(KhataUiEvent.Toast(strings().toastJsonError, isError = true))
             }
@@ -1062,8 +1017,8 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun performDriveBackupWithToken(token: String, showToast: Boolean) {
         val ctx = getApplication<Application>()
         isSyncingDriveFlow.value = true
-        val json = repository.exportAllToJson()
-        val uploadRes = driveManager.backupJsonToDrive(ctx, token, json)
+        val localEntries = repository.getAllEntriesOnce()
+        val uploadRes = driveManager.backupMergedEntriesToDrive(ctx, token, localEntries)
         isSyncingDriveFlow.value = false
         uploadRes.onSuccess { ts ->
             repository.setLastDriveBackupMillis(ts)
@@ -1092,8 +1047,6 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun hasNoRealLocalEntries(): Boolean {
         val active = uiState.value.entries
-        val trashed = uiState.value.trashedEntries
-        if (trashed.isNotEmpty()) return false
         return active.isEmpty() || active.all { it.id.startsWith("demo") }
     }
 
@@ -1105,14 +1058,13 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
         if (found == null) return false
 
         val parsed = runCatching { LedgerJsonCodec.parseBackup(found.rawJson) }.getOrNull() ?: return false
-        if (parsed.activeEntries.isEmpty() && parsed.trashedEntries.isEmpty()) return false
+        if (parsed.entries.isEmpty()) return false
 
         val dateMillis = found.modifiedTimeMillis.takeIf { it > 0L } ?: parsed.updatedAtMillis
         val dateLabel = if (dateMillis > 0L) DateUtil.formatDateTime(dateMillis) else ""
         pendingRestorePreviewFlow.value = BackupRestorePreview(
             rawJson = found.rawJson,
-            activeCount = parsed.activeEntries.size,
-            trashedCount = parsed.trashedEntries.size,
+            entryCount = parsed.entries.size,
             backupDateLabel = dateLabel,
             sourceLabel = found.sourceLabel,
             isFromDrive = true,
@@ -1138,8 +1090,7 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
             val dateLabel = if (dateMillis > 0L) DateUtil.formatDateTime(dateMillis) else ""
             pendingRestorePreviewFlow.value = BackupRestorePreview(
                 rawJson = readResult.rawJson,
-                activeCount = parsed.activeEntries.size,
-                trashedCount = parsed.trashedEntries.size,
+                entryCount = parsed.entries.size,
                 backupDateLabel = dateLabel,
                 sourceLabel = readResult.sourceLabel,
                 isFromDrive = true,

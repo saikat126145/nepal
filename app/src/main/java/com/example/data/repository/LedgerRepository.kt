@@ -12,8 +12,7 @@ class LedgerRepository(
     private val ledgerDao: LedgerDao,
     private val settingsPreferences: SettingsPreferences,
 ) {
-    val entriesFlow: Flow<List<LedgerEntry>> = ledgerDao.observeActiveEntries()
-    val trashedEntriesFlow: Flow<List<LedgerEntry>> = ledgerDao.observeTrashedEntries()
+    val entriesFlow: Flow<List<LedgerEntry>> = ledgerDao.observeAllEntries()
     val settingsFlow: Flow<AppSettings> = settingsPreferences.settingsFlow
 
     suspend fun seedInitialDataIfNeeded() {
@@ -57,6 +56,8 @@ class LedgerRepository(
         }
     }
 
+    suspend fun getAllEntriesOnce(): List<LedgerEntry> = ledgerDao.getAllEntriesOnce()
+
     suspend fun addEntry(entry: LedgerEntry) {
         ledgerDao.insert(entry)
     }
@@ -65,35 +66,20 @@ class LedgerRepository(
         ledgerDao.update(entry)
     }
 
-    /** Moves entry safely into the Recycle Bin instead of permanently deleting it. */
+    /** Removes entry directly from the local database without affecting backup JSON files. */
     suspend fun deleteEntry(id: String) {
-        ledgerDao.softDeleteById(id, System.currentTimeMillis())
+        ledgerDao.deleteById(id)
     }
 
-    /** Moves all active entries safely into the Recycle Bin. */
+    /** Removes all entries from the local database without affecting backup JSON files. */
     suspend fun clearAllEntries() {
-        ledgerDao.softDeleteAllActive(System.currentTimeMillis())
-    }
-
-    /** Restores a Recycle Bin entry back into the active ledger. */
-    suspend fun restoreFromTrash(id: String) {
-        ledgerDao.restoreFromTrashById(id)
-    }
-
-    /** Permanently deletes a single entry from the database. */
-    suspend fun permanentlyDeleteEntry(id: String) {
-        ledgerDao.permanentlyDeleteById(id)
-    }
-
-    /** Permanently removes all entries currently inside the Recycle Bin. */
-    suspend fun emptyRecycleBin() {
-        ledgerDao.emptyTrash()
+        ledgerDao.deleteAll()
     }
 
     suspend fun replaceAllFromJson(json: String): Int {
         val parsed = LedgerJsonCodec.parseBackup(json)
-        ledgerDao.replaceAll(parsed.allEntries)
-        return parsed.activeEntries.size
+        ledgerDao.replaceAll(parsed.entries)
+        return parsed.entries.size
     }
 
     suspend fun exportAllToJson(): String {
