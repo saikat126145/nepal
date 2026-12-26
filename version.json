@@ -1,6 +1,6 @@
 {
-  "versionCode": 5,
-  "versionName": "1.4",
+  "versionCode": 0,
+  "versionName": "1.0",
   "apkUrl": "https://github.com/saikat126145/nepal/releases/download/v1.3/app-debug.apk",
   "changelog": [
     "Custom folder name pop-up for local JSON backup",
