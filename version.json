@@ -1,13 +1,5 @@
 {
-  "versionCode": 2,
-  "versionName": "1.1",
-  "apkUrl": "https://github.com/saikat126145/nepal/releases/latest/download/app-debug.apk",
-  "changelog": [
-    "Play Store-style in-app update dialog with download progress bar",
-    "RailOne-style clean mPIN login with Fingerprint unlock only",
-    "Google-verified Forgot Password and Reset mPIN flow",
-    "Clean Yearly view and individual Yearly PDF, Excel, and JPG reports",
-    "Fixed Excel export with white background, dark text, and working formulas",
-    "Dates and months now always display the year beside them"
-  ]
+  "versionCode": 3,
+  "versionName": "1.2",
+  "apkUrl": "https://github.com/saikat126145/nepal/releases/download/v1.2/app-debug.apk"
 }
