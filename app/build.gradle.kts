@@ -119,6 +119,7 @@ dependencies {
   implementation(libs.play.services.auth)
   implementation(libs.androidx.browser)
   implementation(libs.androidx.biometric)
+  implementation(libs.androidx.work.runtime.ktx)
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)

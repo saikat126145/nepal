@@ -1,7 +1,9 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.SystemBarStyle
@@ -18,9 +20,18 @@ import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -28,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -36,13 +48,13 @@ import com.example.auth.GoogleDriveBackupManager
 import com.example.export.ExportResult
 import com.example.export.ReportExporter
 import com.example.ui.components.AnimatedSplashOverlay
-import com.example.ui.components.BackupRestoreConfirmDialog
 import com.example.ui.components.CreateBackupFolderDialog
 import com.example.ui.components.ExportReadyDialog
 import com.example.ui.components.PlayStoreUpdateDialog
 import com.example.ui.screens.IndividualReportScreen
 import com.example.ui.screens.MainLedgerScreen
 import com.example.ui.screens.PinLockScreen
+import com.example.ui.screens.SelectiveRestoreScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.YearlyHisabScreen
 import com.example.ui.theme.NepalBaburKhataTheme
@@ -51,20 +63,26 @@ import com.example.ui.viewmodel.KhataUiEvent
 import com.example.ui.viewmodel.KhataViewModel
 import com.example.update.AppUpdateManager
 import com.example.update.RemoteAppVersion
+import com.example.update.UpdateCheckWorker
 import com.example.update.UpdateDownloadState
+import com.example.update.UpdateNotificationHelper
 import kotlinx.coroutines.launch
 import java.io.File
 
 class MainActivity : FragmentActivity() {
 
     private val khataViewModel: KhataViewModel by viewModels()
+    private var updateCheckTriggerCount by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
+        UpdateNotificationHelper.ensureNotificationChannel(this)
+        UpdateCheckWorker.schedulePeriodicCheck(this)
         handleOAuthIntentIfPresent(intent)
+        handleUpdateNotificationIntentIfPresent(intent)
 
         setContent {
             NepalBaburKhataTheme {
@@ -77,7 +95,14 @@ class MainActivity : FragmentActivity() {
                 var availableUpdate by remember { mutableStateOf<RemoteAppVersion?>(null) }
                 var updateDownloadState by remember { mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle) }
                 var pendingInstallApkFile by remember { mutableStateOf<File?>(null) }
+                var showNotificationPermissionRationale by rememberSaveable { mutableStateOf(false) }
                 val updateScope = rememberCoroutineScope()
+
+                val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { _ ->
+                    // Preference already recorded before requesting so we ask only once
+                }
 
                 val installPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.StartActivityForResult()
@@ -136,7 +161,7 @@ class MainActivity : FragmentActivity() {
                             context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                         }.onSuccess { content ->
                             if (!content.isNullOrBlank()) {
-                                khataViewModel.restoreLocalJsonBackup(content)
+                                khataViewModel.restoreLocalJsonBackup(content, uri)
                             } else {
                                 Toast.makeText(context, state.strings.toastJsonError, Toast.LENGTH_SHORT).show()
                             }
@@ -227,28 +252,67 @@ class MainActivity : FragmentActivity() {
                     )
                 }
 
-                state.pendingRestorePreview?.let { preview ->
-                    BackupRestoreConfirmDialog(
-                        preview = preview,
-                        strings = state.strings,
-                        onConfirm = khataViewModel::confirmPendingRestore,
-                        onPickDifferentFile = if (!preview.isFromDrive) {
-                            {
-                                khataViewModel.markLaunchingExternalActivity()
-                                jsonOpenLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                            }
-                        } else {
-                            null
-                        },
-                        onDismiss = khataViewModel::dismissPendingRestore,
-                    )
-                }
-
-                LaunchedEffect("update_check") {
-                    val found = AppUpdateManager.checkForUpdate(BuildConfig.VERSION_CODE)
+                LaunchedEffect(updateCheckTriggerCount) {
+                    val installedCode = AppUpdateManager.getInstalledVersionCode(context)
+                    val found = AppUpdateManager.checkForUpdate(installedCode)
                     if (found != null) {
+                        if (updateDownloadState !is UpdateDownloadState.Downloading) {
+                            updateDownloadState = UpdateDownloadState.Idle
+                        }
                         availableUpdate = found
                     }
+                }
+
+                LaunchedEffect(showSplash, state.isSettingsLoaded, state.isAppLocked, availableUpdate) {
+                    if (!showSplash && state.isSettingsLoaded && !state.isAppLocked && availableUpdate == null) {
+                        if (UpdateNotificationHelper.shouldAskNotificationPermissionOnce(context)) {
+                            showNotificationPermissionRationale = true
+                        }
+                    }
+                }
+
+                if (showNotificationPermissionRationale && availableUpdate == null && !state.isAppLocked) {
+                    AlertDialog(
+                        onDismissRequest = {
+                            UpdateNotificationHelper.markNotificationPermissionAsked(context)
+                            showNotificationPermissionRationale = false
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.NotificationsActive,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        title = { Text(state.strings.notificationPermissionTitle) },
+                        text = { Text(state.strings.notificationPermissionBody) },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    UpdateNotificationHelper.markNotificationPermissionAsked(context)
+                                    showNotificationPermissionRationale = false
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        khataViewModel.markLaunchingExternalActivity()
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                },
+                                modifier = Modifier.testTag("allow_update_notifications_button"),
+                            ) {
+                                Text(state.strings.notificationPermissionAllow)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = {
+                                    UpdateNotificationHelper.markNotificationPermissionAsked(context)
+                                    showNotificationPermissionRationale = false
+                                },
+                                modifier = Modifier.testTag("later_update_notifications_button"),
+                            ) {
+                                Text(state.strings.notificationPermissionLater)
+                            }
+                        },
+                    )
                 }
 
                 pendingExportDialog?.let { res ->
@@ -403,6 +467,24 @@ class MainActivity : FragmentActivity() {
                                 onBackMinimize = { moveTaskToBack(true) },
                             )
                         }
+                        state.selectiveRestoreSession != null -> {
+                            val session = state.selectiveRestoreSession!!
+                            SelectiveRestoreScreen(
+                                session = session,
+                                strings = state.strings,
+                                onClose = khataViewModel::closeSelectiveRestore,
+                                onRestoreSelected = khataViewModel::restoreSelectedEntries,
+                                onDeleteFromBackup = khataViewModel::deleteEntriesFromBackup,
+                                onPickDifferentFile = if (!session.isFromDrive) {
+                                    {
+                                        khataViewModel.markLaunchingExternalActivity()
+                                        jsonOpenLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                    }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
                         state.showSettings -> {
                             SettingsScreen(
                                 state = state,
@@ -483,6 +565,7 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleOAuthIntentIfPresent(intent)
+        handleUpdateNotificationIntentIfPresent(intent)
     }
 
     private fun handleOAuthIntentIfPresent(intent: Intent?) {
@@ -490,6 +573,13 @@ class MainActivity : FragmentActivity() {
         val expectedUriPrefix = GoogleDriveBackupManager.REDIRECT_URI.substringBefore(":/")
         if (uri.scheme == expectedUriPrefix && uri.path == "/oauth2redirect") {
             khataViewModel.handleBrowserOAuthRedirect(uri)
+        }
+    }
+
+    private fun handleUpdateNotificationIntentIfPresent(intent: Intent?) {
+        if (intent?.getBooleanExtra(UpdateNotificationHelper.EXTRA_TRIGGER_UPDATE_CHECK, false) == true) {
+            intent.removeExtra(UpdateNotificationHelper.EXTRA_TRIGGER_UPDATE_CHECK)
+            updateCheckTriggerCount += 1
         }
     }
 

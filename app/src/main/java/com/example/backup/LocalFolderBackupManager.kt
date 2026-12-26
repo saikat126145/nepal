@@ -14,6 +14,7 @@ data class LocalBackupReadResult(
     val rawJson: String,
     val sourceLabel: String,
     val lastModifiedMillis: Long,
+    val fileUri: Uri,
 )
 
 /**
@@ -152,6 +153,35 @@ object LocalFolderBackupManager {
     }
 
     /**
+     * Permanently removes the specified entry IDs from the given local JSON backup file URI,
+     * keeping all other backup entries untouched.
+     */
+    suspend fun removeEntriesFromLocalFile(
+        context: Context,
+        fileUri: Uri,
+        idsToRemove: Set<String>,
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        writeMutex.withLock {
+            runCatching {
+                val existingRawJson = context.contentResolver.openInputStream(fileUri)
+                    ?.bufferedReader(Charsets.UTF_8)
+                    ?.use { it.readText() }
+                    ?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("$BACKUP_FILE_NAME could not be read or is empty")
+
+                val now = System.currentTimeMillis()
+                val cleanedJson = com.example.data.model.LedgerJsonCodec.removeEntriesAndSerialize(
+                    existingBackupRawJson = existingRawJson,
+                    idsToRemove = idsToRemove,
+                    updatedAtMillis = now,
+                )
+                writeBytesTruncated(context, fileUri, cleanedJson.toByteArray(Charsets.UTF_8))
+                now
+            }
+        }
+    }
+
+    /**
      * Ensures [subfolderName] exists inside [treeUri] (unless [treeUri] itself already has that name),
      * then creates or overwrites the single `nepal_babur_khata_backup.json` file inside it.
      */
@@ -247,6 +277,7 @@ object LocalFolderBackupManager {
                 rawJson = text,
                 sourceLabel = sourceLabel,
                 lastModifiedMillis = lastModified,
+                fileUri = targetUri,
             )
         }
     }

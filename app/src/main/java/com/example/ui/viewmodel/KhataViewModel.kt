@@ -39,13 +39,15 @@ enum class IndViewTab { ALL, INCOME, EXPENSE, T_LEDGER }
 enum class IndRangeTab { ALL, TODAY, MONTH, YEARLY }
 enum class ExportScopeMode { DAY, MONTH }
 
-data class BackupRestorePreview(
-    val rawJson: String,
-    val entryCount: Int,
+data class SelectiveRestoreSession(
+    val missingEntries: List<LedgerEntry>,
+    val preselectedIds: Set<String> = emptySet(),
     val backupDateLabel: String,
     val sourceLabel: String,
     val isFromDrive: Boolean,
     val isFreshLoginPrompt: Boolean = false,
+    val localBackupFileUri: Uri? = null,
+    val isProcessing: Boolean = false,
 )
 
 sealed interface KhataUiEvent {
@@ -76,7 +78,7 @@ data class KhataUiState(
     val isAppLocked: Boolean = false,
     val pinErrorMessage: String? = null,
     val isResettingPinAfterRecovery: Boolean = false,
-    val pendingRestorePreview: BackupRestorePreview? = null,
+    val selectiveRestoreSession: SelectiveRestoreSession? = null,
     val pendingBackupFolderUri: Uri? = null,
 ) {
     val suggestedNames: List<String>
@@ -135,7 +137,7 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
     private val isAppLockedFlow = MutableStateFlow(false)
     private val pinErrorMessageFlow = MutableStateFlow<String?>(null)
     private val isResettingPinAfterRecoveryFlow = MutableStateFlow(false)
-    private val pendingRestorePreviewFlow = MutableStateFlow<BackupRestorePreview?>(null)
+    private val selectiveRestoreSessionFlow = MutableStateFlow<SelectiveRestoreSession?>(null)
     private val pendingBackupFolderUriFlow = MutableStateFlow<Uri?>(null)
     private var suppressNextRelock = false
     private var isVerifyingGoogleForReset = false
@@ -180,10 +182,10 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val dialogBundleFlow = combine(
-            pendingRestorePreviewFlow,
+            selectiveRestoreSessionFlow,
             pendingBackupFolderUriFlow,
-        ) { restorePreview, folderUri ->
-            restorePreview to folderUri
+        ) { restoreSession, folderUri ->
+            restoreSession to folderUri
         }
 
         val lockStatusFlow = combine(
@@ -217,7 +219,7 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
                 isAppLocked = lock.locked,
                 pinErrorMessage = lock.pinError,
                 isResettingPinAfterRecovery = lock.resettingPin,
-                pendingRestorePreview = lock.pendingRestorePreview,
+                selectiveRestoreSession = lock.selectiveRestoreSession,
                 pendingBackupFolderUri = lock.pendingBackupFolderUri,
             )
         }.stateIn(
@@ -258,7 +260,7 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
         val locked: Boolean,
         val pinError: String?,
         val resettingPin: Boolean,
-        val pendingRestorePreview: BackupRestorePreview?,
+        val selectiveRestoreSession: SelectiveRestoreSession?,
         val pendingBackupFolderUri: Uri?,
     )
 
@@ -609,7 +611,8 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * One-Tap Automatic Local Restore: reads `<customSubfolderName>/nepal_babur_khata_backup.json`
-     * (with default subfolder and root fallback) directly from the persisted folder and shows a confirmation dialog.
+     * (with default subfolder and root fallback) directly from the persisted folder and opens the
+     * full-screen Selective Restore page showing only entries missing on the phone.
      * Falls back to the file picker only when no folder is configured or the file is missing.
      */
     fun restoreFromLocalFolderOrPick() {
@@ -638,16 +641,20 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
                         _events.tryEmit(KhataUiEvent.Toast(strings().toastJsonError, isError = true))
                         return@onSuccess
                     }
+                    val localEntries = repository.getAllEntriesOnce()
+                    val missing = LedgerJsonCodec.findMissingEntries(parsed.entries, localEntries)
                     val dateMillis = readResult.lastModifiedMillis
                         .takeIf { it > 0L }
                         ?: parsed.updatedAtMillis
                     val dateLabel = if (dateMillis > 0L) DateUtil.formatDateTime(dateMillis) else ""
-                    pendingRestorePreviewFlow.value = BackupRestorePreview(
-                        rawJson = readResult.rawJson,
-                        entryCount = parsed.entries.size,
+                    selectiveRestoreSessionFlow.value = SelectiveRestoreSession(
+                        missingEntries = missing,
+                        preselectedIds = emptySet(),
                         backupDateLabel = dateLabel,
                         sourceLabel = readResult.sourceLabel,
                         isFromDrive = false,
+                        isFreshLoginPrompt = false,
+                        localBackupFileUri = readResult.fileUri,
                     )
                 }
                 .onFailure {
@@ -657,36 +664,128 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun confirmPendingRestore() {
-        val preview = pendingRestorePreviewFlow.value ?: return
-        pendingRestorePreviewFlow.value = null
+    fun restoreLocalJsonBackup(rawJson: String, fileUri: Uri? = null) {
+        viewModelScope.launch {
+            val parsed = runCatching { LedgerJsonCodec.parseBackup(rawJson) }.getOrNull()
+            if (parsed == null) {
+                _events.tryEmit(KhataUiEvent.Toast(strings().toastJsonError, isError = true))
+                return@launch
+            }
+            val localEntries = repository.getAllEntriesOnce()
+            val missing = LedgerJsonCodec.findMissingEntries(parsed.entries, localEntries)
+            val dateLabel = if (parsed.updatedAtMillis > 0L) {
+                DateUtil.formatDateTime(parsed.updatedAtMillis)
+            } else {
+                ""
+            }
+            val sourceName = fileUri?.lastPathSegment
+                ?.substringAfterLast('/')
+                ?.takeIf { it.isNotBlank() }
+                ?: LocalFolderBackupManager.BACKUP_FILE_NAME
+            selectiveRestoreSessionFlow.value = SelectiveRestoreSession(
+                missingEntries = missing,
+                preselectedIds = emptySet(),
+                backupDateLabel = dateLabel,
+                sourceLabel = sourceName,
+                isFromDrive = false,
+                isFreshLoginPrompt = false,
+                localBackupFileUri = fileUri,
+            )
+        }
+    }
+
+    fun restoreSelectedEntries(selectedIds: Set<String>) {
+        val session = selectiveRestoreSessionFlow.value ?: return
+        if (selectedIds.isEmpty()) {
+            _events.tryEmit(KhataUiEvent.Toast(strings().toastSelectEntriesFirst, isError = true))
+            return
+        }
+        val toRestore = session.missingEntries.filter { it.id in selectedIds }
+        if (toRestore.isEmpty()) {
+            _events.tryEmit(KhataUiEvent.Toast(strings().toastSelectEntriesFirst, isError = true))
+            return
+        }
+        selectiveRestoreSessionFlow.value = session.copy(isProcessing = true)
         viewModelScope.launch {
             runCatching {
-                repository.replaceAllFromJson(preview.rawJson)
-            }.onSuccess {
-                val toast = if (preview.isFromDrive) strings().toastDriveRestoreOk else strings().toastJsonRestored
-                driveStatusNoteFlow.value = if (preview.isFromDrive) toast else driveStatusNoteFlow.value
+                repository.restoreSelectedEntries(toRestore)
+            }.onSuccess { count ->
+                val s = strings()
+                val toast = if (s.langCode == "bn") {
+                    "${DateUtil.toBengaliDigits(count.toString())}${s.toastSelectedRestoredSuffix}"
+                } else {
+                    "$count ${s.toastSelectedRestoredSuffix}"
+                }
+                if (session.isFromDrive) {
+                    driveStatusNoteFlow.value = toast
+                }
+                selectiveRestoreSessionFlow.value = null
                 _events.tryEmit(KhataUiEvent.Toast(toast))
             }.onFailure { err ->
+                selectiveRestoreSessionFlow.value = session.copy(isProcessing = false)
                 _events.tryEmit(KhataUiEvent.Toast(err.message ?: strings().toastJsonError, isError = true))
             }
         }
     }
 
-    fun dismissPendingRestore() {
-        pendingRestorePreviewFlow.value = null
-    }
-
-    fun restoreLocalJsonBackup(rawJson: String) {
+    fun deleteEntriesFromBackup(idsToRemove: Set<String>) {
+        val session = selectiveRestoreSessionFlow.value ?: return
+        if (idsToRemove.isEmpty() || session.isProcessing) return
+        val ctx = getApplication<Application>()
+        selectiveRestoreSessionFlow.value = session.copy(isProcessing = true)
         viewModelScope.launch {
-            runCatching {
-                repository.replaceAllFromJson(rawJson)
-            }.onSuccess {
-                _events.tryEmit(KhataUiEvent.Toast(strings().toastJsonRestored))
-            }.onFailure {
-                _events.tryEmit(KhataUiEvent.Toast(strings().toastJsonError, isError = true))
+            val result: Result<Long> = if (session.isFromDrive) {
+                val token = cachedDriveToken
+                    ?: driveManager.getStoredOrRefreshedAccessToken(ctx)?.also { cachedDriveToken = it }
+                if (token.isNullOrBlank()) {
+                    Result.failure(IllegalStateException(strings().toastDriveReauthNeeded))
+                } else {
+                    driveManager.removeEntriesFromDriveBackup(ctx, token, idsToRemove)
+                }
+            } else {
+                val fileUri = session.localBackupFileUri
+                if (fileUri == null) {
+                    Result.failure(IllegalStateException(strings().toastBackupReadOnlyError))
+                } else {
+                    LocalFolderBackupManager.removeEntriesFromLocalFile(ctx, fileUri, idsToRemove)
+                }
+            }
+
+            result.onSuccess { updatedMillis ->
+                val remaining = session.missingEntries.filterNot { it.id in idsToRemove }
+                val remainingPreselected = session.preselectedIds - idsToRemove
+                val currentSession = selectiveRestoreSessionFlow.value
+                if (currentSession != null) {
+                    selectiveRestoreSessionFlow.value = currentSession.copy(
+                        missingEntries = remaining,
+                        preselectedIds = remainingPreselected,
+                        backupDateLabel = DateUtil.formatDateTime(updatedMillis),
+                        isProcessing = false,
+                    )
+                }
+                _events.tryEmit(KhataUiEvent.Toast(strings().toastDeletedFromBackup))
+            }.onFailure { err ->
+                val errMsg = err.message.orEmpty()
+                if (session.isFromDrive && (errMsg.contains("401") || errMsg.contains("403"))) {
+                    cachedDriveToken = null
+                    driveManager.clearCachedTokens(ctx)
+                }
+                val currentSession = selectiveRestoreSessionFlow.value
+                if (currentSession != null) {
+                    selectiveRestoreSessionFlow.value = currentSession.copy(isProcessing = false)
+                }
+                val msg = when {
+                    session.isFromDrive && errMsg.contains("403") -> strings().toastDriveReauthNeeded
+                    !session.isFromDrive -> strings().toastBackupReadOnlyError
+                    else -> err.localizedMessage ?: strings().toastBackupReadOnlyError
+                }
+                _events.tryEmit(KhataUiEvent.Toast(msg, isError = true))
             }
         }
+    }
+
+    fun closeSelectiveRestore() {
+        selectiveRestoreSessionFlow.value = null
     }
 
     // ==================== REPORT EXPORTS (EXCEL, PDF, JPG) ====================
@@ -1058,13 +1157,15 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
         if (found == null) return false
 
         val parsed = runCatching { LedgerJsonCodec.parseBackup(found.rawJson) }.getOrNull() ?: return false
-        if (parsed.entries.isEmpty()) return false
+        val localEntries = repository.getAllEntriesOnce()
+        val missing = LedgerJsonCodec.findMissingEntries(parsed.entries, localEntries)
+        if (missing.isEmpty()) return false
 
         val dateMillis = found.modifiedTimeMillis.takeIf { it > 0L } ?: parsed.updatedAtMillis
         val dateLabel = if (dateMillis > 0L) DateUtil.formatDateTime(dateMillis) else ""
-        pendingRestorePreviewFlow.value = BackupRestorePreview(
-            rawJson = found.rawJson,
-            entryCount = parsed.entries.size,
+        selectiveRestoreSessionFlow.value = SelectiveRestoreSession(
+            missingEntries = missing,
+            preselectedIds = missing.map { it.id }.toSet(),
             backupDateLabel = dateLabel,
             sourceLabel = found.sourceLabel,
             isFromDrive = true,
@@ -1084,13 +1185,15 @@ class KhataViewModel(application: Application) : AndroidViewModel(application) {
                 _events.tryEmit(KhataUiEvent.Toast(strings().toastJsonError, isError = true))
                 return@onSuccess
             }
+            val localEntries = repository.getAllEntriesOnce()
+            val missing = LedgerJsonCodec.findMissingEntries(parsed.entries, localEntries)
             val dateMillis = readResult.modifiedTimeMillis
                 .takeIf { it > 0L }
                 ?: parsed.updatedAtMillis
             val dateLabel = if (dateMillis > 0L) DateUtil.formatDateTime(dateMillis) else ""
-            pendingRestorePreviewFlow.value = BackupRestorePreview(
-                rawJson = readResult.rawJson,
-                entryCount = parsed.entries.size,
+            selectiveRestoreSessionFlow.value = SelectiveRestoreSession(
+                missingEntries = missing,
+                preselectedIds = emptySet(),
                 backupDateLabel = dateLabel,
                 sourceLabel = readResult.sourceLabel,
                 isFromDrive = true,

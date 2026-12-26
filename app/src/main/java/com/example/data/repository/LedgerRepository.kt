@@ -82,6 +82,13 @@ class LedgerRepository(
         return parsed.entries.size
     }
 
+    /** Inserts only the user-selected entries from backup without overwriting or removing existing phone entries. */
+    suspend fun restoreSelectedEntries(entries: List<LedgerEntry>): Int {
+        if (entries.isEmpty()) return 0
+        ledgerDao.insertAll(entries)
+        return entries.size
+    }
+
     suspend fun exportAllToJson(): String {
         val all = ledgerDao.getAllEntriesOnce()
         return LedgerJsonCodec.toJson(all)

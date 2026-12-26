@@ -102,6 +102,33 @@ object LedgerJsonCodec {
         return toJson(merged, updatedAtMillis)
     }
 
+    /**
+     * Returns only entries present in [backupEntries] that are currently missing/deleted on the phone
+     * (not present in [localEntries] by ID), sorted newest-first so recently deleted items appear on top.
+     */
+    fun findMissingEntries(
+        backupEntries: List<LedgerEntry>,
+        localEntries: List<LedgerEntry>,
+    ): List<LedgerEntry> {
+        val localIds = localEntries.mapTo(HashSet(localEntries.size)) { it.id }
+        return backupEntries
+            .filter { it.id !in localIds }
+            .sortedWith(compareByDescending<LedgerEntry> { it.date }.thenByDescending { it.createdAt })
+    }
+
+    /**
+     * Removes entries with IDs in [idsToRemove] from [existingBackupRawJson] and serializes the cleaned backup JSON.
+     */
+    fun removeEntriesAndSerialize(
+        existingBackupRawJson: String,
+        idsToRemove: Set<String>,
+        updatedAtMillis: Long = System.currentTimeMillis(),
+    ): String {
+        val existingEntries = parseBackup(existingBackupRawJson).entries
+        val remaining = existingEntries.filterNot { it.id in idsToRemove }
+        return toJson(remaining, updatedAtMillis)
+    }
+
     fun fromJson(rawJson: String): List<LedgerEntry> = parseBackup(rawJson).entries
 
     /**

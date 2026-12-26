@@ -535,6 +535,53 @@ class GoogleDriveBackupManager {
     }
 
     /**
+     * Downloads the existing `nepal_babur_khata_backup.json` from Drive, permanently removes
+     * entries matching [idsToRemove], and updates that same single file in `Nepal Babur Khata Backup`.
+     */
+    suspend fun removeEntriesFromDriveBackup(
+        context: Context,
+        accessToken: String,
+        idsToRemove: Set<String>,
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        runCatching {
+            val folderId = findBackupFolderId(accessToken)
+            val fileInfo = (folderId?.let { findBackupFileInfo(accessToken, it) })
+                ?: findBackupFileInfo(accessToken, null)
+                ?: throw IllegalStateException("No $BACKUP_FILE_NAME found in Google Drive")
+
+            val downloadReq = Request.Builder()
+                .url("$DRIVE_FILES_URL/${fileInfo.id}?alt=media")
+                .header("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
+
+            val existingRawJson = httpClient.newCall(downloadReq).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("Drive download failed (${response.code})")
+                }
+                response.body?.string()?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("Empty backup response from Drive")
+            }
+
+            val now = System.currentTimeMillis()
+            val cleanedJson = com.example.data.model.LedgerJsonCodec.removeEntriesAndSerialize(
+                existingBackupRawJson = existingRawJson,
+                idsToRemove = idsToRemove,
+                updatedAtMillis = now,
+            )
+
+            uploadJsonPayloadToDrive(
+                context = context,
+                accessToken = accessToken,
+                folderId = folderId ?: "",
+                existingFileId = fileInfo.id,
+                jsonPayload = cleanedJson,
+            )
+            now
+        }
+    }
+
+    /**
      * Uploads strictly ONE JSON backup file (`nepal_babur_khata_backup.json`) into the visible
      * Google Drive folder `Nepal Babur Khata Backup`. Overwrites the same file on every update.
      */

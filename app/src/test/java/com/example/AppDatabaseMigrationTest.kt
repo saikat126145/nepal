@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
 import com.example.data.model.LedgerEntry
 import com.example.data.model.LedgerJsonCodec
+import com.example.util.DateUtil
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -172,5 +173,47 @@ class AppDatabaseMigrationTest {
         assertEquals(2, parsed.size)
         assertEquals("Active", parsed["a1"]?.name)
         assertEquals("TrashedOld", parsed["t1"]?.name)
+    }
+
+    @Test
+    fun `findMissingEntries returns only deleted entries sorted newest first`() {
+        val backup = listOf(
+            LedgerEntry(id = "keep", name = "Existing", type = "income", amount = 100.0, date = "2026-12-26", createdAt = 300),
+            LedgerEntry(id = "old", name = "OldDeleted", type = "expense", amount = 50.0, date = "2026-11-10", createdAt = 100),
+            LedgerEntry(id = "new", name = "NewDeleted", type = "expense", amount = 80.0, date = "2026-12-25", createdAt = 200),
+            LedgerEntry(id = "new2", name = "NewDeletedLater", type = "income", amount = 90.0, date = "2026-12-25", createdAt = 250),
+        )
+        val local = listOf(
+            LedgerEntry(id = "keep", name = "Existing", type = "income", amount = 100.0, date = "2026-12-26", createdAt = 300),
+        )
+
+        val missing = LedgerJsonCodec.findMissingEntries(backup, local)
+        assertEquals(listOf("new2", "new", "old"), missing.map { it.id })
+    }
+
+    @Test
+    fun `removeEntriesAndSerialize removes only requested ids`() {
+        val raw = LedgerJsonCodec.toJson(
+            listOf(
+                LedgerEntry(id = "a", name = "KeepA", type = "income", amount = 10.0, date = "2026-12-26", createdAt = 1),
+                LedgerEntry(id = "b", name = "DropB", type = "expense", amount = 20.0, date = "2026-12-25", createdAt = 2),
+                LedgerEntry(id = "c", name = "KeepC", type = "expense", amount = 30.0, date = "2026-12-24", createdAt = 3),
+            )
+        )
+        val cleaned = LedgerJsonCodec.removeEntriesAndSerialize(raw, setOf("b"))
+        val remainingIds = LedgerJsonCodec.parseBackup(cleaned).entries.map { it.id }.toSet()
+        assertEquals(setOf("a", "c"), remainingIds)
+    }
+
+    @Test
+    fun `matchesEntrySearch supports bangla and english dates names and land notes`() {
+        assertTrue(DateUtil.matchesEntrySearch("26/12/2026", "রহিম", "উত্তর জমি", "2026-12-26"))
+        assertTrue(DateUtil.matchesEntrySearch("২৬/১২/২০২৬", "রহিম", "উত্তর জমি", "2026-12-26"))
+        assertTrue(DateUtil.matchesEntrySearch("2026-12-26", "রহিম", "উত্তর জমি", "2026-12-26"))
+        assertTrue(DateUtil.matchesEntrySearch("২৬ ডিসেম্বর", "রহিম", "উত্তর জমি", "2026-12-26"))
+        assertTrue(DateUtil.matchesEntrySearch("Dec", "রহিম", "উত্তর জমি", "2026-12-26"))
+        assertTrue(DateUtil.matchesEntrySearch("উত্তর জমি", "রহিম", "উত্তর জমি", "2026-12-26"))
+        assertTrue(DateUtil.matchesEntrySearch("রহিম", "রহিম", "উত্তর জমি", "2026-12-26"))
+        assertTrue(!DateUtil.matchesEntrySearch("25/12/2026", "রহিম", "উত্তর জমি", "2026-12-26"))
     }
 }

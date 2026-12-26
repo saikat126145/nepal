@@ -34,6 +34,51 @@ object DateUtil {
         }
     }
 
+    fun fromBengaliDigits(input: String): String = buildString(input.length) {
+        for (ch in input) {
+            val idx = bnDigits.indexOf(ch)
+            if (idx >= 0) append(('0' + idx)) else append(ch)
+        }
+    }
+
+    /**
+     * Matches a search query against entry name, note/land name, and date in both Bengali and English forms
+     * (supports ISO yyyy-MM-dd, dd/MM/yyyy, dd-MM-yyyy, Bangla/English digits, and month names).
+     */
+    fun matchesEntrySearch(query: String, name: String, note: String, isoDate: String): Boolean {
+        val rawQ = query.trim().lowercase(Locale.ROOT)
+        if (rawQ.isEmpty()) return true
+        val normQ = fromBengaliDigits(rawQ)
+
+        if (name.lowercase(Locale.ROOT).contains(rawQ) || name.lowercase(Locale.ROOT).contains(normQ)) return true
+        if (note.lowercase(Locale.ROOT).contains(rawQ) || note.lowercase(Locale.ROOT).contains(normQ)) return true
+        if (isoDate.lowercase(Locale.ROOT).contains(normQ)) return true
+
+        val enDate = formatDateDisplay(isoDate, "en").lowercase(Locale.ROOT)
+        if (enDate.contains(normQ)) return true
+
+        val bnDate = formatDateDisplay(isoDate, "bn").lowercase(Locale.ROOT)
+        if (bnDate.contains(rawQ) || fromBengaliDigits(bnDate).contains(normQ)) return true
+
+        val parts = isoDate.split("-")
+        if (parts.size == 3) {
+            val y = parts[0]
+            val mInt = parts[1].toIntOrNull()
+            val dInt = parts[2].toIntOrNull()
+            if (mInt != null && mInt in 1..12 && dInt != null) {
+                val enFull = "$dInt ${enMonthsFull[mInt - 1].lowercase(Locale.ROOT)} $y"
+                if (enFull.contains(normQ)) return true
+                val dd = parts[2]
+                val mm = parts[1]
+                val slashPadded = "$dd/$mm/$y"
+                val dashPadded = "$dd-$mm-$y"
+                val slashShort = "$dInt/$mInt/$y"
+                if (slashPadded.contains(normQ) || dashPadded.contains(normQ) || slashShort.contains(normQ)) return true
+            }
+        }
+        return false
+    }
+
     fun formatYear(year: Int, lang: String = "bn"): String =
         if (lang == "en") year.toString() else toBengaliDigits(year.toString())
 
