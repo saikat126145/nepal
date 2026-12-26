@@ -105,6 +105,26 @@ class MainActivity : FragmentActivity() {
                     )
                 }
 
+                // SAF OpenDocumentTree Launcher for persistent local JSON backup folder
+                val backupFolderLauncher = rememberLauncherForActivityResult(
+                    contract = object : ActivityResultContracts.OpenDocumentTree() {
+                        override fun createIntent(context: android.content.Context, input: android.net.Uri?): Intent {
+                            return super.createIntent(context, input).apply {
+                                addFlags(
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                                        Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+                                )
+                            }
+                        }
+                    }
+                ) { treeUri ->
+                    if (treeUri != null) {
+                        khataViewModel.onLocalBackupFolderSelected(treeUri)
+                    }
+                }
+
                 // SAF OpenDocument Launcher for local JSON Restore
                 val jsonOpenLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument()
@@ -175,6 +195,17 @@ class MainActivity : FragmentActivity() {
                             }
                             is KhataUiEvent.ExportReady -> {
                                 pendingExportDialog = event.result
+                            }
+                            is KhataUiEvent.LaunchLocalFolderPicker -> {
+                                khataViewModel.markLaunchingExternalActivity()
+                                val initialUri = state.settings.localBackupFolderUri
+                                    .takeIf { it.isNotBlank() }
+                                    ?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() }
+                                runCatching {
+                                    backupFolderLauncher.launch(initialUri)
+                                }.onFailure {
+                                    Toast.makeText(context, state.strings.toastLocalFolderError, Toast.LENGTH_SHORT).show()
+                                }
                             }
                         }
                     }
@@ -351,6 +382,7 @@ class MainActivity : FragmentActivity() {
                                 onBackupToDriveNow = { act -> khataViewModel.authorizeDriveAndBackup(act) },
                                 onRestoreFromDrive = { act -> khataViewModel.authorizeDriveAndRestore(act) },
                                 onExportJsonBackup = khataViewModel::exportLocalJsonBackup,
+                                onSelectBackupFolder = khataViewModel::requestSelectBackupFolder,
                                 onPickJsonRestoreFile = {
                                     khataViewModel.markLaunchingExternalActivity()
                                     jsonOpenLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
@@ -387,6 +419,7 @@ class MainActivity : FragmentActivity() {
                             MainLedgerScreen(
                                 state = state,
                                 onToggleLanguage = khataViewModel::toggleLanguage,
+                                onSaveBackupNow = khataViewModel::saveToLocalFolderNow,
                                 onOpenSettings = khataViewModel::openSettings,
                                 onAddEntry = khataViewModel::addEntry,
                                 onUpdateEntry = khataViewModel::updateEntry,

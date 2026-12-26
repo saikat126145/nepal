@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -114,6 +115,7 @@ import com.example.util.MoneyUtil
 fun MainLedgerScreen(
     state: KhataUiState,
     onToggleLanguage: () -> Unit,
+    onSaveBackupNow: () -> Unit,
     onOpenSettings: () -> Unit,
     onAddEntry: (name: String, amount: Double, date: String, type: String, note: String) -> Unit,
     onUpdateEntry: (LedgerEntry) -> Unit,
@@ -232,7 +234,9 @@ fun MainLedgerScreen(
             KhataTopHeader(
                 strings = s,
                 driveConnected = state.settings.signedInEmail.isNotBlank() && state.settings.driveAuthorized,
+                localFolderLinked = state.settings.localBackupFolderUri.isNotBlank(),
                 onToggleLanguage = onToggleLanguage,
+                onSaveBackupNow = onSaveBackupNow,
                 onOpenSettings = onOpenSettings,
             )
         }
@@ -405,7 +409,9 @@ fun MainLedgerScreen(
 private fun KhataTopHeader(
     strings: KhataStrings,
     driveConnected: Boolean,
+    localFolderLinked: Boolean,
     onToggleLanguage: () -> Unit,
+    onSaveBackupNow: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     Surface(
@@ -418,21 +424,21 @@ private fun KhataTopHeader(
                 .windowInsetsPadding(
                     WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                 )
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.logo),
                     contentDescription = strings.appTitle,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(38.dp)
                         .clip(RoundedCornerShape(10.dp)),
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -456,8 +462,32 @@ private fun KhataTopHeader(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                Box {
+                    IconButton(
+                        onClick = onSaveBackupNow,
+                        modifier = Modifier.testTag("header_save_backup_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Save,
+                            contentDescription = strings.headerSaveBackupDesc,
+                            tint = AmberGold,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    if (localFolderLinked) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 8.dp, end = 8.dp)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(EmeraldPrimary)
+                        )
+                    }
+                }
+
                 Surface(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -471,7 +501,7 @@ private fun KhataTopHeader(
                         text = strings.langToggleLabel,
                         style = MaterialTheme.typography.labelLarge,
                         color = Color.White,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                     )
                 }
 
@@ -492,7 +522,7 @@ private fun KhataTopHeader(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(top = 8.dp, end = 8.dp)
-                                .size(9.dp)
+                                .size(8.dp)
                                 .clip(CircleShape)
                                 .background(EmeraldPrimary)
                         )

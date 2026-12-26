@@ -59,16 +59,18 @@ class CredentialFallbackException(message: String, cause: Throwable? = null) :
 class GoogleDriveBackupManager {
 
     companion object {
-        const val SCOPE_DRIVE_APPDATA = "https://www.googleapis.com/auth/drive.appdata"
+        const val SCOPE_DRIVE_FILE = "https://www.googleapis.com/auth/drive.file"
         const val SCOPE_OPENID = "openid"
         const val SCOPE_EMAIL = "email"
         const val SCOPE_PROFILE = "profile"
         const val REDIRECT_URI = "com.aistudio.nepalbaburkhata.krmxvp:/oauth2redirect"
+        const val DRIVE_BACKUP_FOLDER_NAME = "Nepal Babur Khata Backup"
+        const val BACKUP_FILE_NAME = "nepal_babur_khata_backup.json"
 
         private const val GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
         private const val GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
         private const val GOOGLE_USERINFO_ENDPOINT = "https://www.googleapis.com/oauth2/v3/userinfo"
-        private const val BACKUP_FILE_NAME = "nepal_babur_khata_backup.json"
+        private const val DRIVE_FOLDER_MIME = "application/vnd.google-apps.folder"
         private const val DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files"
         private const val DRIVE_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files"
         private const val OAUTH_PREFS = "khata_oauth_prefs"
@@ -79,6 +81,9 @@ class GoogleDriveBackupManager {
         private const val KEY_REFRESH_TOKEN = "oauth_refresh_token"
         private const val KEY_EXPIRES_AT = "oauth_expires_at_ms"
         private const val KEY_TOKEN_CLIENT_ID = "oauth_token_client_id"
+        private const val KEY_SCOPE_VERSION = "oauth_scope_version"
+        private const val CURRENT_SCOPE_VERSION = 2 // 2 = drive.file visible folder
+        private const val KEY_DRIVE_FOLDER_ID = "drive_backup_folder_id"
     }
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
@@ -182,7 +187,7 @@ class GoogleDriveBackupManager {
 
     /**
      * Launches Chrome Custom Tabs (with external browser fallback) for Google OAuth 2.0 PKCE flow
-     * requesting OpenID userinfo + Google Drive appDataFolder scope.
+     * requesting OpenID userinfo + Google Drive visible file scope (`drive.file`).
      */
     fun launchChromeCustomTabsOAuth(context: Context, rawClientId: String): Result<Unit> = runCatching {
         val clientId = rawClientId.trim()
@@ -202,7 +207,7 @@ class GoogleDriveBackupManager {
             .putString(KEY_PENDING_CLIENT_ID, clientId)
             .apply()
 
-        val scopeStr = "$SCOPE_OPENID $SCOPE_EMAIL $SCOPE_PROFILE $SCOPE_DRIVE_APPDATA"
+        val scopeStr = "$SCOPE_OPENID $SCOPE_EMAIL $SCOPE_PROFILE $SCOPE_DRIVE_FILE"
         val authUri = Uri.parse(GOOGLE_AUTH_ENDPOINT).buildUpon()
             .appendQueryParameter("client_id", clientId)
             .appendQueryParameter("redirect_uri", REDIRECT_URI)
@@ -307,6 +312,7 @@ class GoogleDriveBackupManager {
                     .putString(KEY_ACCESS_TOKEN, accessToken)
                     .putLong(KEY_EXPIRES_AT, expiresAtMs)
                     .putString(KEY_TOKEN_CLIENT_ID, clientId)
+                    .putInt(KEY_SCOPE_VERSION, CURRENT_SCOPE_VERSION)
                     .apply {
                         if (!refreshToken.isNullOrBlank()) {
                             putString(KEY_REFRESH_TOKEN, refreshToken)
@@ -325,6 +331,10 @@ class GoogleDriveBackupManager {
     suspend fun getStoredOrRefreshedAccessToken(context: Context): String? =
         withContext(Dispatchers.IO) {
             val prefs = context.getSharedPreferences(OAUTH_PREFS, Context.MODE_PRIVATE)
+            // If stored token was issued for legacy drive.appdata scope, force fresh drive.file consent.
+            if (prefs.getInt(KEY_SCOPE_VERSION, 1) < CURRENT_SCOPE_VERSION) {
+                return@withContext null
+            }
             val savedToken = prefs.getString(KEY_ACCESS_TOKEN, null)
             val expiresAt = prefs.getLong(KEY_EXPIRES_AT, 0L)
             if (!savedToken.isNullOrBlank() && System.currentTimeMillis() < expiresAt) {
@@ -388,10 +398,10 @@ class GoogleDriveBackupManager {
                 Scope(SCOPE_OPENID),
                 Scope(SCOPE_EMAIL),
                 Scope(SCOPE_PROFILE),
-                Scope(SCOPE_DRIVE_APPDATA),
+                Scope(SCOPE_DRIVE_FILE),
             )
         } else {
-            listOf(Scope(SCOPE_DRIVE_APPDATA))
+            listOf(Scope(SCOPE_DRIVE_FILE))
         }
 
         val authorizationRequest = AuthorizationRequest.builder()
@@ -426,7 +436,7 @@ class GoogleDriveBackupManager {
     suspend fun getSilentDriveAccessToken(context: Context): String? {
         return runCatching {
             val authorizationRequest = AuthorizationRequest.builder()
-                .setRequestedScopes(listOf(Scope(SCOPE_DRIVE_APPDATA)))
+                .setRequestedScopes(listOf(Scope(SCOPE_DRIVE_FILE)))
                 .build()
             val result = suspendCancellableCoroutine { cont ->
                 Identity.getAuthorizationClient(context)
@@ -459,63 +469,101 @@ class GoogleDriveBackupManager {
             }
         }
 
-    suspend fun backupJsonToDrive(accessToken: String, jsonPayload: String): Result<Long> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val existingFileId = findBackupFileId(accessToken)
-                val boundary = "khata_boundary_${System.currentTimeMillis()}"
+    /**
+     * Clears only cached OAuth tokens (used when migrating scope or handling 401/403).
+     */
+    fun clearCachedTokens(context: Context) {
+        context.getSharedPreferences(OAUTH_PREFS, Context.MODE_PRIVATE).edit()
+            .remove(KEY_ACCESS_TOKEN)
+            .remove(KEY_REFRESH_TOKEN)
+            .remove(KEY_EXPIRES_AT)
+            .remove(KEY_SCOPE_VERSION)
+            .remove(KEY_DRIVE_FOLDER_ID)
+            .apply()
+    }
 
-                val metadataObj = JSONObject().apply {
-                    put("name", BACKUP_FILE_NAME)
-                    put("mimeType", "application/json")
-                    if (existingFileId == null) {
-                        put("parents", JSONArray().put("appDataFolder"))
-                    }
+    /**
+     * Uploads strictly ONE JSON backup file (`nepal_babur_khata_backup.json`) into the visible
+     * Google Drive folder `Nepal Babur Khata Backup`. Overwrites the same file on every update.
+     */
+    suspend fun backupJsonToDrive(
+        context: Context,
+        accessToken: String,
+        jsonPayload: String,
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        runCatching {
+            val folderId = getOrCreateBackupFolderId(context, accessToken)
+            val existingFileId = findBackupFileId(accessToken, folderId)
+            val boundary = "khata_boundary_${System.currentTimeMillis()}"
+
+            val metadataObj = JSONObject().apply {
+                put("name", BACKUP_FILE_NAME)
+                put("mimeType", "application/json")
+                if (existingFileId == null) {
+                    put("parents", JSONArray().put(folderId))
                 }
-
-                val bodyString = buildString {
-                    append("--$boundary\r\n")
-                    append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
-                    append(metadataObj.toString())
-                    append("\r\n--$boundary\r\n")
-                    append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
-                    append(jsonPayload)
-                    append("\r\n--$boundary--")
-                }
-
-                val mediaType = "multipart/related; boundary=$boundary".toMediaType()
-                val requestBody = bodyString.toRequestBody(mediaType)
-
-                val requestBuilder = Request.Builder()
-                    .header("Authorization", "Bearer $accessToken")
-
-                val request = if (existingFileId != null) {
-                    requestBuilder
-                        .url("$DRIVE_UPLOAD_URL/$existingFileId?uploadType=multipart")
-                        .patch(requestBody)
-                        .build()
-                } else {
-                    requestBuilder
-                        .url("$DRIVE_UPLOAD_URL?uploadType=multipart")
-                        .post(requestBody)
-                        .build()
-                }
-
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        val errMsg = response.body?.string()?.take(200) ?: "HTTP ${response.code}"
-                        throw IllegalStateException("Drive upload failed (${response.code}): $errMsg")
-                    }
-                }
-                System.currentTimeMillis()
             }
-        }
 
-    suspend fun restoreJsonFromDrive(accessToken: String): Result<String> =
+            val bodyString = buildString {
+                append("--$boundary\r\n")
+                append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
+                append(metadataObj.toString())
+                append("\r\n--$boundary\r\n")
+                append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
+                append(jsonPayload)
+                append("\r\n--$boundary--")
+            }
+
+            val mediaType = "multipart/related; boundary=$boundary".toMediaType()
+            val requestBody = bodyString.toRequestBody(mediaType)
+
+            val requestBuilder = Request.Builder()
+                .header("Authorization", "Bearer $accessToken")
+
+            val request = if (existingFileId != null) {
+                requestBuilder
+                    .url("$DRIVE_UPLOAD_URL/$existingFileId?uploadType=multipart")
+                    .patch(requestBody)
+                    .build()
+            } else {
+                requestBuilder
+                    .url("$DRIVE_UPLOAD_URL?uploadType=multipart")
+                    .post(requestBody)
+                    .build()
+            }
+
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val errMsg = response.body?.string()?.take(200) ?: "HTTP ${response.code}"
+                    if (response.code == 404 && existingFileId != null) {
+                        clearCachedFolderId(context)
+                    }
+                    throw IllegalStateException("Drive upload failed (${response.code}): $errMsg")
+                }
+            }
+            System.currentTimeMillis()
+        }
+    }
+
+    /**
+     * Restores the single JSON backup file from the visible `Nepal Babur Khata Backup` folder.
+     */
+    suspend fun restoreJsonFromDrive(context: Context, accessToken: String): Result<String> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val fileId = findBackupFileId(accessToken)
-                    ?: throw IllegalStateException("No backup found in Google Drive appDataFolder")
+                val folderId = findBackupFolderId(accessToken)
+                val fileId = (folderId?.let { findBackupFileId(accessToken, it) })
+                    ?: findBackupFileId(accessToken, null)
+                    ?: throw IllegalStateException(
+                        "No $BACKUP_FILE_NAME found in Google Drive folder '$DRIVE_BACKUP_FOLDER_NAME'"
+                    )
+
+                if (folderId != null) {
+                    context.getSharedPreferences(OAUTH_PREFS, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(KEY_DRIVE_FOLDER_ID, folderId)
+                        .apply()
+                }
 
                 val request = Request.Builder()
                     .url("$DRIVE_FILES_URL/$fileId?alt=media")
@@ -533,9 +581,94 @@ class GoogleDriveBackupManager {
             }
         }
 
-    private fun findBackupFileId(accessToken: String): String? {
+    private fun clearCachedFolderId(context: Context) {
+        context.getSharedPreferences(OAUTH_PREFS, Context.MODE_PRIVATE).edit()
+            .remove(KEY_DRIVE_FOLDER_ID)
+            .apply()
+    }
+
+    private fun getOrCreateBackupFolderId(context: Context, accessToken: String): String {
+        val prefs = context.getSharedPreferences(OAUTH_PREFS, Context.MODE_PRIVATE)
+        val cachedId = prefs.getString(KEY_DRIVE_FOLDER_ID, null)
+        if (!cachedId.isNullOrBlank() && isFolderAlive(accessToken, cachedId)) {
+            return cachedId
+        }
+
+        val existingId = findBackupFolderId(accessToken)
+        if (existingId != null) {
+            prefs.edit().putString(KEY_DRIVE_FOLDER_ID, existingId).apply()
+            return existingId
+        }
+
+        val folderMeta = JSONObject().apply {
+            put("name", DRIVE_BACKUP_FOLDER_NAME)
+            put("mimeType", DRIVE_FOLDER_MIME)
+        }
+        val req = Request.Builder()
+            .url("$DRIVE_FILES_URL?fields=id,name")
+            .header("Authorization", "Bearer $accessToken")
+            .post(folderMeta.toString().toRequestBody("application/json; charset=UTF-8".toMediaType()))
+            .build()
+
+        val createdId = httpClient.newCall(req).execute().use { response ->
+            if (!response.isSuccessful) {
+                val errMsg = response.body?.string()?.take(200) ?: "HTTP ${response.code}"
+                throw IllegalStateException("Drive folder create failed (${response.code}): $errMsg")
+            }
+            val json = JSONObject(response.body?.string().orEmpty())
+            json.optString("id").takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Created Drive folder missing id")
+        }
+        prefs.edit().putString(KEY_DRIVE_FOLDER_ID, createdId).apply()
+        return createdId
+    }
+
+    private fun isFolderAlive(accessToken: String, folderId: String): Boolean {
+        val req = Request.Builder()
+            .url("$DRIVE_FILES_URL/$folderId?fields=id,trashed")
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+        return runCatching {
+            httpClient.newCall(req).execute().use { response ->
+                if (!response.isSuccessful) return@use false
+                val json = JSONObject(response.body?.string().orEmpty())
+                !json.optBoolean("trashed", false)
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun findBackupFolderId(accessToken: String): String? {
+        val rawQuery = "name = '$DRIVE_BACKUP_FOLDER_NAME' and mimeType = '$DRIVE_FOLDER_MIME' and trashed = false"
+        val encodedQuery = Uri.encode(rawQuery)
+        val queryUrl = "$DRIVE_FILES_URL?spaces=drive&q=$encodedQuery&fields=files(id,name)&pageSize=1"
+        val request = Request.Builder()
+            .url(queryUrl)
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Drive folder query failed (${response.code})")
+            }
+            val body = response.body?.string() ?: return null
+            val files = JSONObject(body).optJSONArray("files") ?: return null
+            if (files.length() == 0) return null
+            return files.optJSONObject(0)?.optString("id")?.takeIf { it.isNotBlank() }
+        }
+    }
+
+    private fun findBackupFileId(accessToken: String, folderId: String?): String? {
+        val rawQuery = buildString {
+            append("name = '$BACKUP_FILE_NAME' and trashed = false")
+            if (!folderId.isNullOrBlank()) {
+                append(" and '$folderId' in parents")
+            }
+        }
+        val encodedQuery = Uri.encode(rawQuery)
         val queryUrl =
-            "$DRIVE_FILES_URL?spaces=appDataFolder&q=name%3D'$BACKUP_FILE_NAME'&fields=files(id,name,modifiedTime)&pageSize=1"
+            "$DRIVE_FILES_URL?spaces=drive&q=$encodedQuery&fields=files(id,name,modifiedTime)&orderBy=modifiedTime%20desc&pageSize=1"
         val request = Request.Builder()
             .url(queryUrl)
             .header("Authorization", "Bearer $accessToken")

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Restore
@@ -99,6 +100,7 @@ fun SettingsScreen(
     onBackupToDriveNow: (Activity) -> Unit,
     onRestoreFromDrive: (Activity) -> Unit,
     onExportJsonBackup: () -> Unit,
+    onSelectBackupFolder: () -> Unit,
     onPickJsonRestoreFile: () -> Unit,
     onClearAllData: () -> Unit,
     onTogglePinLock: (Boolean) -> Unit,
@@ -671,6 +673,83 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 color = RoyalNavy,
                             )
+
+                            val hasLocalFolder = settings.localBackupFolderUri.isNotBlank()
+                            if (hasLocalFolder) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = EmeraldSurface,
+                                    border = BorderStroke(1.dp, EmeraldBorder),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.FolderOpen,
+                                            contentDescription = null,
+                                            tint = EmeraldDark,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            Text(
+                                                text = "${s.localFolderSelectedPrefix} ${settings.localBackupFolderName.ifBlank { "Selected Folder" }}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = EmeraldDark,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = s.localFolderAutoDesc,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SlateTextSecondary,
+                                            )
+                                            if (settings.lastLocalBackupMillis > 0L) {
+                                                Text(
+                                                    text = "${s.lastSyncedPrefix} ${DateUtil.formatDateTime(settings.lastLocalBackupMillis)}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = EmeraldDark,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = s.localFolderNotSelectedHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SlateTextSecondary,
+                                )
+                            }
+
+                            Button(
+                                onClick = onSelectBackupFolder,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("select_backup_folder_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (hasLocalFolder) RoyalNavy else EmeraldPrimary,
+                                    contentColor = if (hasLocalFolder) AmberGold else Color.White,
+                                ),
+                            ) {
+                                Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (hasLocalFolder) s.changeBackupFolderButton else s.selectBackupFolderButton,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
 
                             Button(
                                 onClick = onExportJsonBackup,

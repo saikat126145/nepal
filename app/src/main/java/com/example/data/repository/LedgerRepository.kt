@@ -103,6 +103,12 @@ class LedgerRepository(
     suspend fun setLastDriveBackupMillis(millis: Long) =
         settingsPreferences.setLastDriveBackupMillis(millis)
 
+    suspend fun setLocalBackupFolder(uriString: String, displayName: String) =
+        settingsPreferences.setLocalBackupFolder(uriString, displayName)
+
+    suspend fun setLastLocalBackupMillis(millis: Long) =
+        settingsPreferences.setLastLocalBackupMillis(millis)
+
     suspend fun setPin(pin: String, enableLock: Boolean = true) =
         settingsPreferences.setPin(pin, enableLock)
 

@@ -36,6 +36,9 @@ data class AppSettings(
     val fingerprintEnabled: Boolean = true,
     val recoveryQuestion: String = "",
     val hasRecoverySet: Boolean = false,
+    val localBackupFolderUri: String = "",
+    val localBackupFolderName: String = "",
+    val lastLocalBackupMillis: Long = 0L,
 )
 
 class SettingsPreferences(private val context: Context) {
@@ -57,6 +60,9 @@ class SettingsPreferences(private val context: Context) {
         val RECOVERY_QUESTION = stringPreferencesKey("recovery_question")
         val RECOVERY_HASH = stringPreferencesKey("recovery_hash")
         val RECOVERY_SALT = stringPreferencesKey("recovery_salt")
+        val LOCAL_BACKUP_FOLDER_URI = stringPreferencesKey("local_backup_folder_uri")
+        val LOCAL_BACKUP_FOLDER_NAME = stringPreferencesKey("local_backup_folder_name")
+        val LAST_LOCAL_BACKUP = longPreferencesKey("last_local_backup")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -76,6 +82,9 @@ class SettingsPreferences(private val context: Context) {
             fingerprintEnabled = prefs[Keys.FINGERPRINT_ENABLED] ?: true,
             recoveryQuestion = prefs[Keys.RECOVERY_QUESTION] ?: "",
             hasRecoverySet = hasRecovery,
+            localBackupFolderUri = prefs[Keys.LOCAL_BACKUP_FOLDER_URI] ?: "",
+            localBackupFolderName = prefs[Keys.LOCAL_BACKUP_FOLDER_NAME] ?: "",
+            lastLocalBackupMillis = prefs[Keys.LAST_LOCAL_BACKUP] ?: 0L,
         )
     }
 
@@ -114,6 +123,17 @@ class SettingsPreferences(private val context: Context) {
 
     suspend fun setLastDriveBackupMillis(millis: Long) {
         context.settingsDataStore.edit { it[Keys.LAST_DRIVE_BACKUP] = millis }
+    }
+
+    suspend fun setLocalBackupFolder(uriString: String, displayName: String) {
+        context.settingsDataStore.edit {
+            it[Keys.LOCAL_BACKUP_FOLDER_URI] = uriString
+            it[Keys.LOCAL_BACKUP_FOLDER_NAME] = displayName
+        }
+    }
+
+    suspend fun setLastLocalBackupMillis(millis: Long) {
+        context.settingsDataStore.edit { it[Keys.LAST_LOCAL_BACKUP] = millis }
     }
 
     suspend fun markDemoSeeded() {
